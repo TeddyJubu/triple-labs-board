@@ -1,0 +1,286 @@
+/**
+ * Data model and sample data for the Triple Labs studio board.
+ *
+ * Projects and tasks below are sample data for the demo; the team is the
+ * studio's real line-up. Replace `sampleProjects` and `sampleTasks` with your own.
+ */
+
+export type TaskStatus = "backlog" | "todo" | "doing" | "review" | "done"
+export type TaskType = "feature" | "bug" | "design" | "research" | "chore"
+export type TaskPriority = "urgent" | "high" | "normal" | "low"
+
+export interface Member {
+  id: string
+  name: string
+  role: string
+}
+
+export interface Project {
+  id: string
+  /** Short prefix for task numbers, e.g. "SUP" gives SUP-14. */
+  key: string
+  name: string
+  client: string
+  /** Dot colour in the sidebar and filters. */
+  color: string
+}
+
+export interface Task {
+  id: string
+  /** Human-readable number, e.g. "SUP-14". */
+  key: string
+  title: string
+  description: string
+  projectId: string
+  type: TaskType
+  priority: TaskPriority
+  status: TaskStatus
+  assigneeId?: string
+  /** Effort in story points. */
+  estimate?: number
+  /** Due date as YYYY-MM-DD. */
+  due?: string
+  /** Something outside the team is holding this up. */
+  blocked?: boolean
+}
+
+export interface BoardColumn {
+  id: TaskStatus
+  label: string
+  /** Shorter wording for the ticket stub. Defaults to `label`. */
+  short?: string
+}
+
+export const columns: BoardColumn[] = [
+  { id: "backlog", label: "Backlog" },
+  { id: "todo", label: "To do" },
+  { id: "doing", label: "In progress", short: "Doing" },
+  { id: "review", label: "In review", short: "Review" },
+  { id: "done", label: "Done" },
+]
+
+export const taskTypes: TaskType[] = ["feature", "bug", "design", "research", "chore"]
+export const priorities: TaskPriority[] = ["urgent", "high", "normal", "low"]
+
+export const team: Member[] = [
+  { id: "juthi", name: "Juthi", role: "Product Manager & Team Lead" },
+  { id: "teddy", name: "Teddy", role: "UX & Dev" },
+  { id: "hossain", name: "Hossain", role: "GTM Manager & PR" },
+]
+
+export const sampleProjects: Project[] = [
+  { id: "sup", key: "SUP", name: "Shopify support desk", client: "Cute Things", color: "#EE8B46" },
+  { id: "sig", key: "SIG", name: "Signal research dashboard", client: "Alder Capital", color: "#6E8B74" },
+  { id: "fnd", key: "FND", name: "Startup discovery", client: "Seedline Ventures", color: "#7B6BA8" },
+  { id: "web", key: "WEB", name: "triplelabs.dev", client: "Triple Labs", color: "#B08A3E" },
+]
+
+/** A date `days` from today, as YYYY-MM-DD, so the sample deadlines stay current. */
+const inDays = (days: number) => {
+  const date = new Date()
+  date.setDate(date.getDate() + days)
+  return toISODate(date)
+}
+
+export const toISODate = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+
+export const sampleTasks = (): Task[] => [
+  // Shopify support desk
+  {
+    id: "t1", key: "SUP-14", projectId: "sup", type: "feature", priority: "urgent", status: "doing",
+    title: "Draft replies from order history",
+    description: "Agent pulls the Shopify order and return rules, then drafts a reply for a person to approve.",
+    assigneeId: "teddy", estimate: 5, due: inDays(1),
+  },
+  {
+    id: "t2", key: "SUP-17", projectId: "sup", type: "bug", priority: "high", status: "todo",
+    title: "Refund approvals skip the second check",
+    description: "Refunds over $100 should wait for the owner. Reproduce on CT-1048 and add a test.",
+    assigneeId: "teddy", estimate: 2, due: inDays(-1),
+  },
+  {
+    id: "t3", key: "SUP-12", projectId: "sup", type: "design", priority: "normal", status: "review",
+    title: "Paper-ticket kanban board",
+    description: "Tickets as paper slips with drag, hover lift and a mobile layout. Waiting on Juthi's review.",
+    assigneeId: "teddy", estimate: 3, due: inDays(2),
+  },
+  {
+    id: "t4", key: "SUP-19", projectId: "sup", type: "chore", priority: "normal", status: "backlog",
+    title: "Handover guide for the shop owner",
+    description: "Short guide: approving drafts, editing rules, and what the agent can and cannot do.",
+    assigneeId: "juthi", estimate: 2,
+  },
+  {
+    id: "t5", key: "SUP-9", projectId: "sup", type: "feature", priority: "high", status: "done",
+    title: "Gorgias ticket import",
+    description: "Imported 14 months of tickets with customer and order links intact.",
+    assigneeId: "teddy", estimate: 5, due: inDays(-6),
+  },
+  // Signal research dashboard
+  {
+    id: "t6", key: "SIG-6", projectId: "sig", type: "research", priority: "high", status: "doing",
+    title: "Source list for weekly signals",
+    description: "Agree the 20 sources with the client and note which ones have usable feeds or APIs.",
+    assigneeId: "juthi", estimate: 3, due: inDays(3),
+  },
+  {
+    id: "t7", key: "SIG-8", projectId: "sig", type: "feature", priority: "normal", status: "todo",
+    title: "Evidence panel with source links",
+    description: "Every signal shows where it came from; uncertain or missing data is marked.",
+    assigneeId: "teddy", estimate: 5, due: inDays(8),
+  },
+  {
+    id: "t8", key: "SIG-10", projectId: "sig", type: "chore", priority: "low", status: "backlog",
+    title: "Nightly run alerts",
+    description: "Email the team when a collection run fails twice in a row.",
+    estimate: 1,
+  },
+  {
+    id: "t9", key: "SIG-4", projectId: "sig", type: "design", priority: "normal", status: "review",
+    title: "Review dashboard layout",
+    description: "Three-pane layout: queue, signal, evidence. Client feedback call on Thursday.",
+    assigneeId: "teddy", estimate: 2, due: inDays(0), blocked: true,
+  },
+  // Startup discovery
+  {
+    id: "t10", key: "FND-3", projectId: "fnd", type: "research", priority: "normal", status: "todo",
+    title: "Screening criteria workshop",
+    description: "Run the 45-minute session with Seedline and turn their checklist into scoring rules.",
+    assigneeId: "juthi", estimate: 2, due: inDays(5),
+  },
+  {
+    id: "t11", key: "FND-5", projectId: "fnd", type: "feature", priority: "low", status: "backlog",
+    title: "Founder profile enrichment",
+    description: "Fill in team size, funding stage and links from public sources, with citations.",
+    estimate: 8,
+  },
+  // triplelabs.dev
+  {
+    id: "t12", key: "WEB-21", projectId: "web", type: "chore", priority: "normal", status: "doing",
+    title: "Case study: Cute Things support desk",
+    description: "Before/after numbers, two screenshots and a quote. Needs the client's sign-off.",
+    assigneeId: "hossain", estimate: 3, due: inDays(4),
+  },
+  {
+    id: "t13", key: "WEB-18", projectId: "web", type: "bug", priority: "high", status: "todo",
+    title: "Brief form loses text on back",
+    description: "Going back from the review step clears the description on Safari.",
+    assigneeId: "teddy", estimate: 1, due: inDays(2),
+  },
+  {
+    id: "t14", key: "WEB-15", projectId: "web", type: "feature", priority: "normal", status: "done",
+    title: "Talk to Alex voice agent",
+    description: "Voice assistant on the site answers questions and books a 30-minute call.",
+    assigneeId: "hossain", estimate: 3, due: inDays(-10),
+  },
+]
+
+/** Whole days from today until `due` (negative when it has passed). */
+export const daysUntil = (due: string, today = new Date()) => {
+  const [y, m, d] = due.split("-").map(Number)
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  return Math.round((new Date(y, m - 1, d).getTime() - start.getTime()) / 86_400_000)
+}
+
+/** Deadline wording for a card, and whether it has slipped. */
+export const describeDue = (task: Pick<Task, "due" | "status">) => {
+  if (!task.due) return { text: "", late: false }
+  const days = daysUntil(task.due)
+  const [y, m, d] = task.due.split("-").map(Number)
+  const date = new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+  if (task.status === "done" || days > 6) return { text: date, late: false }
+  if (days < 0) return { text: `Overdue ${-days}d`, late: true }
+  if (days === 0) return { text: "Today", late: false }
+  if (days === 1) return { text: "Tomorrow", late: false }
+  return { text: `In ${days} days`, late: false }
+}
+
+/** The line along the bottom of a card: what happens next. */
+export const nextStep = (task: Task) => {
+  if (task.blocked && task.status !== "done") return "Blocked"
+  if (!task.assigneeId && task.status !== "done") return "Needs an owner"
+  return { backlog: "Not scheduled", todo: "Ready to start", doing: "In progress", review: "Waiting for review", done: "Shipped" }[task.status]
+}
+
+/* ---------------------------------------------------------------- notes and credentials */
+
+/** Something worth remembering, written on a ticket or on the project itself. */
+export interface Note {
+  id: string
+  projectId: string
+  /** The ticket it was written on; absent for project notes. */
+  taskId?: string
+  /** The ticket's number and title when the note was written, kept in case the ticket is deleted. */
+  taskKey?: string
+  taskTitle?: string
+  authorId: string
+  body: string
+  /** ISO timestamp. */
+  createdAt: string
+}
+
+/**
+ * Where a project's credentials live: a shared note in Apple Notes.
+ * The board never stores the passwords themselves, only how to find the note.
+ */
+export interface CredentialsLink {
+  /** The note's title in Apple Notes, used to find and show it. */
+  noteTitle: string
+  /** Optional link from Notes (Share › Copy Link), used if the title can't be found. */
+  link?: string
+}
+
+/** Everything the board saves. */
+export interface BoardData {
+  version: 2
+  tasks: Task[]
+  notes: Note[]
+  credentials: Record<string, CredentialsLink>
+}
+
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+
+export const sampleNotes = (): Note[] => [
+  {
+    id: "n1", projectId: "sup", taskId: "t1", taskKey: "SUP-14", taskTitle: "Draft replies from order history",
+    authorId: "teddy", createdAt: hoursAgo(3),
+    body: "Shopify's order API allows about 2 requests a second on their plan. Batch the lookups or drafts will stall at busy times.",
+  },
+  {
+    id: "n2", projectId: "sup", taskId: "t2", taskKey: "SUP-17", taskTitle: "Refund approvals skip the second check",
+    authorId: "juthi", createdAt: hoursAgo(20),
+    body: "Agreed with the client: anything over $100 waits for the owner, even when the agent is confident.",
+  },
+  {
+    id: "n3", projectId: "sup", authorId: "juthi", createdAt: hoursAgo(50),
+    body: "Client prefers updates on WhatsApp, Thursday afternoons. Weekly demo is 30 minutes.",
+  },
+  {
+    id: "n4", projectId: "web", taskId: "t12", taskKey: "WEB-21", taskTitle: "Case study: Cute Things support desk",
+    authorId: "hossain", createdAt: hoursAgo(6),
+    body: "They're happy to be named but want to approve the numbers first. Ask for the quote in the same email.",
+  },
+]
+
+export const sampleData = (): BoardData => ({ version: 2, tasks: sampleTasks(), notes: sampleNotes(), credentials: {} })
+
+/** Reads whatever was saved: the current format, or the older list of tasks. */
+export const toBoardData = (saved: unknown): BoardData | null => {
+  if (Array.isArray(saved)) return { version: 2, tasks: saved as Task[], notes: [], credentials: {} }
+  if (saved && typeof saved === "object" && Array.isArray((saved as BoardData).tasks)) {
+    const data = saved as Partial<BoardData>
+    return { version: 2, tasks: data.tasks ?? [], notes: data.notes ?? [], credentials: data.credentials ?? {} }
+  }
+  return null
+}
+
+/** "just now", "5 min ago", "3 h ago", "Yesterday", "Oct 9". */
+export const timeAgo = (iso: string) => {
+  const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60_000)
+  if (minutes < 1) return "just now"
+  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`
+  if (minutes < 48 * 60) return "Yesterday"
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+}

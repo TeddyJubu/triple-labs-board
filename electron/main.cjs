@@ -1,0 +1,301 @@
+// Triple Labs Board: the macOS app shell.
+//
+// The board itself is a web page (../dist/index.html). This file gives it a proper
+// Mac window: inset traffic lights over a translucent sidebar, native menus and
+// shortcuts, a Dock badge for overdue work, and tasks saved to a file on disk.
+
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell } = require("electron")
+const { execFile } = require("node:child_process")
+const fs = require("node:fs")
+const path = require("node:path")
+
+const APP_NAME = "Triple Labs Board"
+const SITE = "https://www.triplelabs.dev/"
+
+app.setName(APP_NAME)
+
+// one copy of the app at a time; a second launch just brings the window forward
+if (!app.requestSingleInstanceLock()) app.quit()
+
+/* ------------------------------------------------------------ files on disk */
+
+const dataDir = () => app.getPath("userData")
+const boardFile = () => path.join(dataDir(), "board.json")
+const windowFile = () => path.join(dataDir(), "window.json")
+
+function readJSON(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"))
+  } catch {
+    return null
+  }
+}
+
+// write to a temporary file first, so a crash mid-save never leaves half a file
+function writeJSON(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const temporary = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(temporary, JSON.stringify(value, null, 2))
+  fs.renameSync(temporary, file)
+}
+
+/* ------------------------------------------------------------ the window */
+
+let win = null
+let projects = [] // for the View menu, sent by the page once it has loaded
+let currentProject = null // the project on screen, for the credentials menu items
+
+function createWindow() {
+  const saved = readJSON(windowFile()) ?? {}
+  win = new BrowserWindow({
+    title: APP_NAME,
+    width: saved.width ?? 1440,
+    height: saved.height ?? 900,
+    x: saved.x,
+    y: saved.y,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 18, y: 18 },
+    vibrancy: "sidebar",
+    visualEffectState: "followWindow",
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: true,
+    },
+  })
+  if (saved.maximized) win.maximize()
+
+  win.loadFile(path.join(__dirname, "..", "dist", "index.html"))
+  win.once("ready-to-show", () => win.show())
+
+  // links open in the browser; the window itself never navigates away
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url)
+    return { action: "deny" }
+  })
+  win.webContents.on("will-navigate", (event) => event.preventDefault())
+
+  win.on("close", () => {
+    const bounds = win.getNormalBounds()
+    writeJSON(windowFile(), { ...bounds, maximized: win.isMaximized() })
+  })
+  win.on("closed", () => (win = null))
+}
+
+const send = (command) => {
+  if (!win) createWindow()
+  win.webContents.send("command", command)
+}
+
+/* ------------------------------------------------------------ menus */
+
+function buildMenu() {
+  const projectItems = [
+    { label: "All Projects", accelerator: "CmdOrCtrl+0", click: () => send({ type: "project", id: "all" }) },
+    ...projects.slice(0, 9).map((p, i) => ({
+      label: p.name,
+      accelerator: `CmdOrCtrl+${i + 1}`,
+      click: () => send({ type: "project", id: p.id }),
+    })),
+  ]
+
+  const template = [
+    {
+      label: APP_NAME,
+      submenu: [
+        { role: "about", label: `About ${APP_NAME}` },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide", label: `Hide ${APP_NAME}` },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit", label: `Quit ${APP_NAME}` },
+      ],
+    },
+    {
+      label: "File",
+      submenu: [
+        { label: "New Task", accelerator: "CmdOrCtrl+N", click: () => send({ type: "new-task" }) },
+        { label: "New Note", accelerator: "Shift+CmdOrCtrl+N", click: () => send({ type: "new-note" }) },
+        { type: "separator" },
+        { label: "Show Board File in Finder", click: () => shell.showItemInFolder(boardFile()) },
+        { type: "separator" },
+        { role: "close" },
+      ],
+    },
+    {
+      label: "Edit",
+      submenu: [
+        // the page decides: undo typing inside a field, or undo the last board change
+        { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => send({ type: "undo" }) },
+        { label: "Redo", accelerator: "Shift+CmdOrCtrl+Z", click: () => send({ type: "redo" }) },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" },
+        { type: "separator" },
+        { label: "Find…", accelerator: "CmdOrCtrl+F", click: () => send({ type: "find" }) },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { label: "as Board", accelerator: "Alt+CmdOrCtrl+1", click: () => send({ type: "view", view: "board" }) },
+        { label: "as List", accelerator: "Alt+CmdOrCtrl+2", click: () => send({ type: "view", view: "list" }) },
+        { label: "Notes", accelerator: "Alt+CmdOrCtrl+3", click: () => send({ type: "view", view: "notes" }) },
+        { type: "separator" },
+        ...projectItems,
+        { type: "separator" },
+        { label: "Toggle Sidebar", accelerator: "Ctrl+CmdOrCtrl+S", click: () => send({ type: "toggle-sidebar" }) },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+        ...(app.isPackaged ? [] : [{ type: "separator" }, { role: "toggleDevTools" }]),
+      ],
+    },
+    {
+      label: "Board",
+      submenu: [
+        {
+          label: "Open Credentials",
+          accelerator: "Shift+CmdOrCtrl+K",
+          enabled: !!currentProject,
+          click: () => send({ type: "credentials" }),
+        },
+        { label: "Link Credentials Note…", enabled: !!currentProject, click: () => send({ type: "link-credentials" }) },
+        { type: "separator" },
+        {
+          label: "Reset to Sample Data…",
+          click: async () => {
+            const { response } = await dialog.showMessageBox(win, {
+              type: "warning",
+              message: "Replace the board with the sample tasks?",
+              detail: "Every task on the board will be replaced. You can undo this with ⌘Z.",
+              buttons: ["Replace", "Cancel"],
+              defaultId: 1,
+              cancelId: 1,
+            })
+            if (response === 0) send({ type: "reset" })
+          },
+        },
+      ],
+    },
+    { role: "windowMenu" },
+    {
+      role: "help",
+      submenu: [{ label: "Triple Labs Website", click: () => shell.openExternal(SITE) }],
+    },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+/* ------------------------------------------------------------ the page's requests */
+
+ipcMain.handle("board:load", () => readJSON(boardFile()))
+ipcMain.handle("board:save", (_event, data) => {
+  // tasks, notes and credential links; never the credentials themselves
+  if (data && typeof data === "object" && Array.isArray(data.tasks)) writeJSON(boardFile(), data)
+})
+ipcMain.on("board:projects", (_event, list) => {
+  if (Array.isArray(list)) {
+    projects = list.filter((p) => p && typeof p.id === "string" && typeof p.name === "string")
+    buildMenu()
+  }
+})
+ipcMain.on("board:current-project", (_event, id) => {
+  const next = typeof id === "string" ? id : null
+  if (next !== currentProject) {
+    currentProject = next
+    buildMenu()
+  }
+})
+
+/* ------------------------------------------------------------ credentials in Apple Notes */
+
+// AppleScript string literal
+const quote = (text) => `"${String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+const NOTE_LINK = /^(https:\/\/www\.icloud\.com\/notes\/|applenotes:)/i
+
+function showNoteByTitle(title) {
+  const script = [
+    'tell application "Notes"',
+    `  set found to notes whose name is ${quote(title)}`,
+    `  if (count of found) is 0 then error "No note called " & ${quote(title)} & " in Apple Notes."`,
+    "  show item 1 of found",
+    "  activate",
+    "end tell",
+  ].join("\n")
+  return new Promise((resolve) => {
+    execFile("osascript", ["-e", script], { timeout: 15000 }, (error, _stdout, stderr) => {
+      if (!error) return resolve({ ok: true })
+      const text = String(stderr || error.message)
+      if (/-1743|not authori[sz]ed|not allowed/i.test(text)) {
+        return resolve({
+          ok: false,
+          error: "The board isn't allowed to use Notes yet. Allow it in System Settings › Privacy & Security › Automation.",
+        })
+      }
+      const said = text.match(/execution error: (.*?)(?: \(-?\d+\))?\s*$/m)
+      resolve({ ok: false, error: said ? said[1] : "Couldn't open the note in Apple Notes." })
+    })
+  })
+}
+
+// find the note by its title; if that fails and there is a share link, open the link instead
+ipcMain.handle("credentials:open", async (_event, credentials) => {
+  const title = typeof credentials?.noteTitle === "string" ? credentials.noteTitle.trim() : ""
+  const link = typeof credentials?.link === "string" ? credentials.link.trim() : ""
+  let result = { ok: false, error: "This project has no credentials note linked." }
+  if (title) result = await showNoteByTitle(title)
+  if (!result.ok && link && NOTE_LINK.test(link)) {
+    await shell.openExternal(link)
+    result = { ok: true }
+  }
+  return result
+})
+
+ipcMain.on("board:overdue", (_event, count) => {
+  if (app.dock) app.dock.setBadge(Number(count) > 0 ? String(count) : "")
+})
+
+/* ------------------------------------------------------------ app lifecycle */
+
+app.on("second-instance", () => {
+  if (!win) return createWindow()
+  if (win.isMinimized()) win.restore()
+  win.focus()
+})
+
+app.whenReady().then(() => {
+  // the board is designed as light paper on a light desk
+  nativeTheme.themeSource = "light"
+  app.setAboutPanelOptions({
+    applicationName: APP_NAME,
+    applicationVersion: app.getVersion(),
+    copyright: "© 2026 Triple Labs",
+    credits: "Lettering: Crimson Pro. Interface: Manrope and IBM Plex Mono. All under the SIL Open Font License.",
+    website: SITE,
+  })
+  buildMenu()
+  createWindow()
+  // clicking the Dock icon with no window open brings one back, as Mac apps do
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit()
+})

@@ -1,0 +1,21 @@
+@import "tailwindcss";
+@source "./";
+
+@font-face { font-family: "Crimson Pro"; font-weight: 500 700; font-display: block; src: url("fonts/crimson-pro.woff2") format("woff2"); }
+@font-face { font-family: "Manrope"; font-weight: 200 800; font-display: block; src: url("fonts/manrope.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: block; src: url("fonts/ibm-plex-mono.woff2") format("woff2"); }
+
+@theme {
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { margin: 0; background: transparent; overflow: hidden; -webkit-font-smoothing: antialiased; cursor: default; }
+  /* fields stay selectable and typeable even though the app chrome is not */
+  input, textarea { user-select: text; }
+}
+
+/* if "Show scroll bars: Always" is on, keep them slim and warm */
+* { scrollbar-width: thin; scrollbar-color: rgba(36, 39, 35, 0.22) transparent; }

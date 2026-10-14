@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBF8F1"/>
+      <stop offset="1" stop-color="#E9DFCB"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFDF8"/>
+      <stop offset="1" stop-color="#EFEBE2"/>
+    </linearGradient>
+    <linearGradient id="stub" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F29A5A"/>
+      <stop offset="1" stop-color="#E27C36"/>
+    </linearGradient>
+    <filter id="tile" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#2A2116" flood-opacity="0.28"/>
+    </filter>
+    <filter id="lift" x="-20%" y="-30%" width="140%" height="170%">
+      <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#3B2A17" flood-opacity="0.26"/>
+    </filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="5"/>
+      <feColorMatrix values="0 0 0 0 0.35  0 0 0 0 0.27  0 0 0 0 0.18  0.5 0 0 0 -0.2"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+    <!-- ticket: notched corners, a thumb notch on each side -->
+    <path id="ticket" d="M-300,-150 h600 a40,40 0 0 0 40,40 v70 a40,40 0 0 0 0,80 v70 a40,40 0 0 0 -40,40 h-600 a40,40 0 0 0 -40,-40 v-70 a40,40 0 0 0 0,-80 v-70 a40,40 0 0 0 40,-40 z"/>
+    <clipPath id="clip"><use href="#ticket"/></clipPath>
+    <clipPath id="tileclip"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+
+  <!-- the tile -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" filter="url(#tile)"/>
+  <g clip-path="url(#tileclip)">
+    <rect x="100" y="100" width="824" height="824" fill="#000" filter="url(#grain)" opacity="0.5"/>
+    <!-- a second ticket underneath, for depth -->
+    <g transform="translate(530 600) rotate(9) scale(0.86)" opacity="0.9">
+      <use href="#ticket" fill="#E4D8C0"/>
+    </g>
+  </g>
+
+  <!-- the main ticket -->
+  <g transform="translate(505 505) rotate(-11)" filter="url(#lift)">
+    <use href="#ticket" fill="url(#paper)"/>
+    <g clip-path="url(#clip)">
+      <rect x="150" y="-160" width="200" height="320" fill="url(#stub)"/>
+      <!-- perforation -->
+      <g fill="#E9DFCB">
+        <circle cx="150" cy="-118" r="9"/><circle cx="150" cy="-79" r="9"/><circle cx="150" cy="-40" r="9"/>
+        <circle cx="150" cy="0" r="9"/><circle cx="150" cy="40" r="9"/><circle cx="150" cy="79" r="9"/><circle cx="150" cy="118" r="9"/>
+      </g>
+      <!-- barcode on the stub -->
+      <g fill="#3A2A1A" opacity="0.85">
+        <rect x="196" y="-62" width="9" height="124"/><rect x="214" y="-62" width="5" height="124"/>
+        <rect x="228" y="-62" width="13" height="124"/><rect x="250" y="-62" width="5" height="124"/>
+        <rect x="263" y="-62" width="10" height="124"/><rect x="282" y="-62" width="5" height="124"/>
+        <rect x="295" y="-62" width="9" height="124"/>
+      </g>
+    </g>
+    <!-- Triple Labs dots and printed lines -->
+    <circle cx="-210" cy="-62" r="30" fill="#242723"/>
+    <circle cx="-138" cy="-62" r="30" fill="#EE8B46"/>
+    <circle cx="-66" cy="-62" r="30" fill="#9DB09A"/>
+    <rect x="-240" y="14" width="330" height="22" rx="11" fill="#242723" opacity="0.82"/>
+    <rect x="-240" y="64" width="250" height="16" rx="8" fill="#8C6239" opacity="0.55"/>
+  </g>
+</svg>
