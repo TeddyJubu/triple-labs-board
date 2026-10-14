@@ -163,12 +163,14 @@ export function ListView({
       onClick={(e) => {
         if (e.target === e.currentTarget) onSelect(null)
       }}
-      className="min-h-0 flex-1 overflow-auto pt-[62px] outline-none"
+      className="mt-[62px] min-h-0 flex-1 overflow-auto outline-none"
     >
-      <div className="min-w-[44rem] pt-1">
+      <div className="min-w-[44rem]">
+        {/* the column headings stay put above the rows; rows never slide under the toolbar */}
+        <div className="canvas sticky top-0 z-20 pt-1 pb-1.5">
         <div
           role="row"
-          className={`${grid} glass sticky top-[62px] z-20 mx-2 h-8 rounded-full px-1.5 text-xs text-label-2 [&>*+*]:border-l [&>*+*]:border-sep`}
+          className={`${grid} glass glass-strong relative mx-2 h-8 rounded-full px-1.5 text-xs text-label-2 [&>*+*]:border-l [&>*+*]:border-sep`}
         >
           {heading("title", "Title")}
           {showProject ? heading("project", "Project") : null}
@@ -177,6 +179,7 @@ export function ListView({
           {heading("due", "Due")}
           {heading("points", "Points", "right")}
           {heading(null, "Notes", "right")}
+        </div>
         </div>
 
         {groups.map(({ column, rows }) => (

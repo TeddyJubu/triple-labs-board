@@ -322,8 +322,8 @@ export function NotesView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-[680px] flex-col gap-5 px-6 pt-[72px] pb-12">
+    <div className="mt-[62px] min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-[680px] flex-col gap-5 px-6 pt-2.5 pb-12">
         {project ? (
           <CredentialsRow project={project} credentials={credentials} onOpen={onOpenCredentials} onEdit={onEditCredentials} />
         ) : null}
@@ -367,7 +367,7 @@ export function NotesView({
         ) : (
           days.map((day) => (
             <section key={day.label} aria-label={day.label}>
-              <h3 className="sticky top-[62px] z-10 -mx-2 w-fit rounded-full px-2 py-1 text-xs font-semibold text-label-2">
+              <h3 className="canvas sticky top-0 z-10 -mx-2 px-2 py-1.5 text-xs font-semibold text-label-2">
                 {day.label}
               </h3>
               <div className="divide-y divide-sep">

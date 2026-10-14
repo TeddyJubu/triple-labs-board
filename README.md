@@ -73,7 +73,7 @@ npm run typecheck
 ## Build a release on a Mac
 
 ```bash
-npm run dist             # Apple Silicon: release/Triple Labs Board-1.3.0-arm64.dmg and .zip
+npm run dist             # Apple Silicon: release/Triple Labs Board-1.3.1-arm64.dmg and .zip
 npm run dist:universal   # one build for Apple Silicon and Intel Macs
 ```
 
