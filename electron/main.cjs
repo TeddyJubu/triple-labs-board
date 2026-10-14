@@ -22,6 +22,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 const dataDir = () => app.getPath("userData")
 const boardFile = () => path.join(dataDir(), "board.json")
 const windowFile = () => path.join(dataDir(), "window.json")
+const settingsFile = () => path.join(dataDir(), "settings.json")
 
 function readJSON(file) {
   try {
@@ -45,6 +46,21 @@ let win = null
 let projects = [] // for the View menu, sent by the page once it has loaded
 let currentProject = null // the project on screen, for the credentials menu items
 
+/* ------------------------------------------------------------ appearance: Light unless chosen otherwise */
+
+const APPEARANCES = ["light", "dark", "system"]
+let appearance = "light"
+
+const windowColor = () => (nativeTheme.shouldUseDarkColors ? "#1c1d1a" : "#f2f0e8")
+
+function setAppearance(next, remember = true) {
+  appearance = APPEARANCES.includes(next) ? next : "light"
+  nativeTheme.themeSource = appearance
+  if (remember) writeJSON(settingsFile(), { ...(readJSON(settingsFile()) ?? {}), appearance })
+  if (win) win.setBackgroundColor(windowColor())
+  buildMenu()
+}
+
 function createWindow() {
   const saved = readJSON(windowFile()) ?? {}
   win = new BrowserWindow({
@@ -57,10 +73,8 @@ function createWindow() {
     minHeight: 600,
     show: false,
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 18, y: 18 },
-    vibrancy: "sidebar",
-    visualEffectState: "followWindow",
-    backgroundColor: "#00000000",
+    trafficLightPosition: { x: 22, y: 21 },
+    backgroundColor: windowColor(),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -157,6 +171,15 @@ function buildMenu() {
         { type: "separator" },
         { label: "Toggle Sidebar", accelerator: "Ctrl+CmdOrCtrl+S", click: () => send({ type: "toggle-sidebar" }) },
         { label: "Toggle Inspector", accelerator: "Alt+CmdOrCtrl+I", click: () => send({ type: "toggle-inspector" }) },
+        { type: "separator" },
+        {
+          label: "Appearance",
+          submenu: [
+            { label: "Light", type: "radio", checked: appearance === "light", click: () => setAppearance("light") },
+            { label: "Dark", type: "radio", checked: appearance === "dark", click: () => setAppearance("dark") },
+            { label: "Match System", type: "radio", checked: appearance === "system", click: () => setAppearance("system") },
+          ],
+        },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
@@ -329,8 +352,9 @@ app.on("second-instance", () => {
 })
 
 app.whenReady().then(() => {
-  // follows the Mac: light or dark appearance
-  nativeTheme.themeSource = "system"
+  // Light by default; View › Appearance switches to Dark or to the Mac's own setting
+  setAppearance(readJSON(settingsFile())?.appearance ?? "light", false)
+  nativeTheme.on("updated", () => win && win.setBackgroundColor(windowColor()))
   app.setAboutPanelOptions({
     applicationName: APP_NAME,
     applicationVersion: app.getVersion(),

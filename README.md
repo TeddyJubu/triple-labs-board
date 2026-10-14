@@ -10,7 +10,8 @@ paper tickets, with drag and drop, a task editor, filters, and this week's numbe
 - **Right-click** a task for its menu: status, priority, owner, blocked, add a note, copy its number, delete.
 - **Filter** (the toolbar's filter button, or People in the sidebar) shows one person's tasks.
 - **Who you are** is set at the bottom of the sidebar; notes are written under that name.
-- Follows the Mac's **light or dark appearance**. In dark, the tickets stay paper on a dark board.
+- **Liquid Glass** look, after macOS 26: the sidebar, toolbar controls, inspector and sheets float as panes of glass over the board.
+- Opens in **Light**. View › Appearance switches to Dark or to Match System; in Dark the tickets stay paper on a dark board.
 
 ## Board, List and Notes
 
@@ -72,7 +73,7 @@ npm run typecheck
 ## Build a release on a Mac
 
 ```bash
-npm run dist             # Apple Silicon: release/Triple Labs Board-1.2.0-arm64.dmg and .zip
+npm run dist             # Apple Silicon: release/Triple Labs Board-1.3.0-arm64.dmg and .zip
 npm run dist:universal   # one build for Apple Silicon and Intel Macs
 ```
 

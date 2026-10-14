@@ -543,7 +543,7 @@ function TaskBoard({
           if (!target.closest("[data-ticket-id], button")) onSelect?.(null)
         }}
         className={[
-          "flex min-h-0 flex-1 gap-2.5 overflow-x-auto overscroll-x-contain px-3 pt-3 pb-3",
+          "flex min-h-0 flex-1 gap-2.5 overflow-x-auto overscroll-x-contain px-2 pt-2 pb-2",
           // on phones the board pages one column at a time, except while a ticket is being carried
           carry ? "[&_[data-ticket-id]]:pointer-events-none" : "max-md:snap-x max-md:snap-mandatory max-md:scroll-px-2",
         ].join(" ")}
@@ -562,7 +562,7 @@ function TaskBoard({
               data-column={column.id}
               style={kraft}
               className={[
-                "group/column flex h-full min-w-[min(23rem,calc(100%-1rem))] flex-1 flex-col rounded-xl max-md:shrink-0 max-md:snap-start",
+                "group/column flex h-full min-w-[min(23rem,calc(100%-1rem))] flex-1 flex-col rounded-[20px] max-md:shrink-0 max-md:snap-start",
                 trayClass,
                 isTarget ? "outline-2 outline-accent" : "",
               ].join(" ")}

@@ -77,8 +77,8 @@ export function NoteComposer({ members, me, onMe, onPost, placeholder, projectPi
   return (
     <div
       className={[
-        "rounded-[10px] bg-control shadow-control transition-shadow focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_45%,transparent)]",
-        compact ? "p-2" : "p-2.5",
+        "relative rounded-[16px] transition-shadow focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_45%,transparent)]",
+        compact ? "bg-glass-inset p-2 shadow-control" : "glass p-3",
       ].join(" ")}
     >
       <div className="flex items-start gap-2.5">
@@ -323,7 +323,7 @@ export function NotesView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto flex max-w-[680px] flex-col gap-5 px-6 pt-5 pb-12">
+      <div className="mx-auto flex max-w-[680px] flex-col gap-5 px-6 pt-[72px] pb-12">
         {project ? (
           <CredentialsRow project={project} credentials={credentials} onOpen={onOpenCredentials} onEdit={onEditCredentials} />
         ) : null}
@@ -367,7 +367,7 @@ export function NotesView({
         ) : (
           days.map((day) => (
             <section key={day.label} aria-label={day.label}>
-              <h3 className="sticky top-0 z-10 -mx-2 bg-window/90 px-2 py-1 text-xs font-semibold text-label-2 backdrop-blur-md">
+              <h3 className="sticky top-[62px] z-10 -mx-2 w-fit rounded-full px-2 py-1 text-xs font-semibold text-label-2">
                 {day.label}
               </h3>
               <div className="divide-y divide-sep">
@@ -405,8 +405,8 @@ interface CredentialsRowProps {
 /** The project's credentials: a pointer to a shared, locked note in Apple Notes. */
 export function CredentialsRow({ project, credentials, onOpen, onEdit }: CredentialsRowProps) {
   return (
-    <section aria-label="Credentials" className="flex items-center gap-3 rounded-[10px] bg-control p-3 shadow-control">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-[#f4a35f] to-[#e57d34] text-white shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4)]">
+    <section aria-label="Credentials" className="glass relative flex items-center gap-3 rounded-[18px] p-3">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#f6ac6c] to-[#e57d34] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_2px_6px_rgba(200,100,30,0.3)]">
         <Glyph name="key" className="size-[18px]" />
       </span>
       <div className="min-w-0 flex-1">

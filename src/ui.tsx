@@ -162,16 +162,21 @@ export function Dot({ color, className = "size-2" }: { color: string; className?
 
 type ButtonProps = React.ComponentPropsWithoutRef<"button">
 
-/** A borderless toolbar button: a symbol that shows a soft plate on hover. */
+/** A capsule of glass that holds a few toolbar buttons, as in macOS 26 toolbars. */
+export function GlassGroup({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <div className={`glass no-drag relative flex h-9 shrink-0 items-center gap-0.5 rounded-full p-[3px] ${className}`}>{children}</div>
+}
+
+/** A round, borderless button: a symbol that shows a soft plate on hover. */
 export const ToolbarButton = React.forwardRef<HTMLButtonElement, ButtonProps & { active?: boolean }>(
   ({ className = "", active, children, ...props }, ref) => (
     <button
       ref={ref}
       type="button"
       className={[
-        "no-drag flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 transition-colors duration-100",
-        active ? "text-accent-ink" : "text-label-2 hover:text-label",
-        "hover:bg-fill-2 active:bg-fill-3 disabled:opacity-35 disabled:hover:bg-transparent",
+        "no-drag flex h-[30px] min-w-[30px] shrink-0 items-center justify-center gap-1 rounded-full px-1.5 transition-[background-color,color,transform] duration-150",
+        active ? "text-accent-ink" : "text-label hover:text-label",
+        "hover:bg-fill-2 active:scale-[0.94] active:bg-fill-3 disabled:opacity-35 disabled:hover:bg-transparent",
         className,
       ].join(" ")}
       {...props}
@@ -183,21 +188,22 @@ export const ToolbarButton = React.forwardRef<HTMLButtonElement, ButtonProps & {
 ToolbarButton.displayName = "ToolbarButton"
 
 const PUSH = {
-  default: "bg-control text-label shadow-control hover:brightness-[0.98] active:brightness-95",
-  primary: "bg-accent text-on-accent font-semibold shadow-[0_0_0_0.5px_rgba(120,60,10,0.35),0_1px_1.5px_rgba(120,60,10,0.18)] hover:brightness-[1.04] active:brightness-95",
+  default: "bg-glass-inset text-label shadow-control hover:bg-control active:scale-[0.97]",
+  primary:
+    "bg-accent text-on-accent font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_0_0_0.5px_rgba(120,60,10,0.3),0_2px_6px_rgba(200,100,30,0.28)] hover:brightness-[1.05] active:scale-[0.97]",
   plain: "text-label-2 hover:bg-fill-2 hover:text-label active:bg-fill-3",
   destructive: "text-danger hover:bg-fill-2 active:bg-fill-3",
 } as const
 
-/** A Mac push button: 24pt tall, 6pt corners. */
+/** A capsule push button. */
 export const PushButton = React.forwardRef<HTMLButtonElement, ButtonProps & { variant?: keyof typeof PUSH; size?: "small" | "regular" }>(
   ({ className = "", variant = "default", size = "regular", ...props }, ref) => (
     <button
       ref={ref}
       type="button"
       className={[
-        "no-drag inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[filter,background-color] duration-100",
-        size === "small" ? "h-[22px] px-2.5 text-xs" : "h-7 px-3.5 text-[13px]",
+        "no-drag inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full font-medium whitespace-nowrap transition-[filter,background-color,transform] duration-150",
+        size === "small" ? "h-6 px-3 text-xs" : "h-8 px-4 text-[13px]",
         "disabled:pointer-events-none disabled:opacity-40",
         PUSH[variant],
         className,
@@ -214,15 +220,33 @@ interface SegmentedProps<T extends string> {
   label: string
   value: T
   onChange: (value: T) => void
-  options: { value: T; label: string; symbol?: SymbolName; title?: string; badge?: number }[]
+  options: { value: T; label: string; symbol?: SymbolName; title?: string }[]
   /** Show symbols only (labels become tooltips and accessible names). */
   iconOnly?: boolean
+  /** Float it on glass (toolbars); otherwise it sits in a soft well (content). */
+  glass?: boolean
   className?: string
 }
 
-export function Segmented<T extends string>({ label, value, onChange, options, iconOnly, className = "" }: SegmentedProps<T>) {
+/** A capsule of equal segments; the selection is a lens that slides to the chosen one. */
+export function Segmented<T extends string>({ label, value, onChange, options, iconOnly, glass, className = "" }: SegmentedProps<T>) {
+  const index = Math.max(0, options.findIndex((o) => o.value === value))
   return (
-    <div role="radiogroup" aria-label={label} className={`no-drag flex h-7 shrink-0 items-center rounded-md bg-fill-2 p-[2px] ${className}`}>
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={[
+        "no-drag relative grid shrink-0 items-center rounded-full p-[3px]",
+        glass ? "glass h-9" : "h-8 bg-fill-2",
+        className,
+      ].join(" ")}
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+    >
+      <span
+        aria-hidden="true"
+        className="absolute top-[3px] bottom-[3px] left-[3px] rounded-full bg-thumb shadow-thumb transition-transform duration-[380ms] ease-glass"
+        style={{ width: `calc((100% - 6px) / ${options.length})`, transform: `translateX(${index * 100}%)` }}
+      />
       {options.map((o) => {
         const on = o.value === value
         return (
@@ -235,14 +259,13 @@ export function Segmented<T extends string>({ label, value, onChange, options, i
             title={o.title ?? (iconOnly ? o.label : undefined)}
             onClick={() => onChange(o.value)}
             className={[
-              "flex h-6 items-center justify-center gap-1.5 rounded-[5px] text-[13px] transition-[background-color,box-shadow,color] duration-150",
-              iconOnly ? "w-9" : "px-3",
-              on ? "bg-control text-label shadow-control" : "text-label-2 hover:text-label",
+              "relative z-10 flex h-full items-center justify-center gap-1.5 rounded-full text-[13px] transition-colors duration-200",
+              iconOnly ? "w-11" : "px-3.5",
+              on ? "font-medium text-label" : "text-label-2 hover:text-label",
             ].join(" ")}
           >
-            {o.symbol ? <Glyph name={o.symbol} className="size-[15px]" /> : null}
+            {o.symbol ? <Glyph name={o.symbol} className="size-[16px]" /> : null}
             {iconOnly ? null : o.label}
-            {o.badge ? <span className="text-[11px] text-label-3 tabular-nums">{o.badge}</span> : null}
           </button>
         )
       })}
@@ -252,7 +275,7 @@ export function Segmented<T extends string>({ label, value, onChange, options, i
 
 /* ---------------------------------------------------------------- form controls */
 
-/** A Mac pop-up button: a native <select> (it opens the real menu) with the up-down chevrons. */
+/** A pop-up button: a native <select> (it opens the real menu) with the up-down chevrons. */
 export function PopUp({
   className = "",
   bare,
@@ -264,20 +287,20 @@ export function PopUp({
     <span className={`relative inline-flex min-w-0 items-center ${className}`}>
       <select
         className={[
-          "h-6 w-full min-w-0 appearance-none truncate rounded-md pr-6 pl-2 text-[13px] text-label outline-none",
-          bare ? "bg-transparent hover:bg-fill-2" : "bg-control shadow-control",
+          "h-7 w-full min-w-0 appearance-none truncate rounded-full pr-6 pl-2.5 text-[13px] text-label outline-none",
+          bare ? "bg-transparent hover:bg-fill-2" : "bg-glass-inset shadow-control",
           alignRight ? "[text-align-last:right]" : "",
         ].join(" ")}
         {...props}
       >
         {children}
       </select>
-      <Glyph name="chevrons" className="pointer-events-none absolute right-1.5 size-3 text-label-2" />
+      <Glyph name="chevrons" className="pointer-events-none absolute right-2 size-3 text-label-2" />
     </span>
   )
 }
 
-/** The Mac switch. */
+/** The switch, with the capsule knob of macOS 26. */
 export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (on: boolean) => void; label: string }) {
   return (
     <button
@@ -287,14 +310,15 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
       aria-label={label}
       onClick={() => onChange(!checked)}
       className={[
-        "relative h-[18px] w-8 shrink-0 rounded-full transition-colors duration-200 ease-mac",
+        "group relative h-[22px] w-[40px] shrink-0 rounded-full transition-colors duration-300 ease-mac",
         checked ? "bg-accent" : "bg-fill-3",
       ].join(" ")}
     >
       <span
         className={[
-          "absolute top-[2px] left-[2px] size-[14px] rounded-full bg-white shadow-[0_0.5px_1.5px_rgba(0,0,0,0.3)] transition-transform duration-200 ease-mac",
-          checked ? "translate-x-[14px]" : "",
+          "absolute top-[2px] left-[2px] h-[18px] w-[22px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.25),inset_0_-1px_0_rgba(0,0,0,0.04)]",
+          "transition-[transform,width] duration-[380ms] ease-glass group-active:w-[26px]",
+          checked ? "translate-x-[14px] group-active:translate-x-[10px]" : "",
         ].join(" ")}
       />
     </button>
@@ -302,4 +326,4 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 export const textField =
-  "h-7 w-full min-w-0 rounded-md bg-control px-2 text-[13px] text-label shadow-control outline-none focus-visible:outline-3 focus-visible:outline-offset-1"
+  "h-8 w-full min-w-0 rounded-[10px] bg-glass-inset px-2.5 text-[13px] text-label shadow-control outline-none focus-visible:outline-3 focus-visible:outline-offset-1"

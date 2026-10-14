@@ -25,7 +25,7 @@ import {
   type Task,
   type TaskStatus,
 } from "./pm-data"
-import { Avatar, Glyph, PopUp, ProjectBadge, PushButton, Segmented, Switch, ToolbarButton } from "./ui"
+import { Avatar, GlassGroup, Glyph, PopUp, ProjectBadge, PushButton, Segmented, Switch, ToolbarButton } from "./ui"
 
 /**
  * StudioBoard: the Triple Labs project management app, laid out as a Mac app.
@@ -503,24 +503,24 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   const filtered = memberId !== "all" || (!showSidebar && projectId !== "all")
 
   return (
-    <div className={`flex h-dvh min-h-0 text-label ${isMac ? "bg-transparent" : "bg-sidebar"}`}>
+    <div className="canvas flex h-dvh min-h-0 text-label">
       {/* ---------------------------------------------------- sidebar */}
       <aside
         aria-label="Sidebar"
         inert={!showSidebar}
         className={[
-          "flex w-[232px] shrink-0 flex-col overflow-hidden bg-sidebar transition-[margin] duration-300 ease-mac",
-          isMac ? "" : "border-r border-sep",
-          showSidebar ? "" : "-ml-[232px]",
+          // a pane of glass floating over the window, inset from its edges
+          "glass relative z-30 my-2 flex w-[236px] shrink-0 flex-col rounded-[22px] transition-[margin,opacity,transform] duration-[420ms] ease-mac",
+          showSidebar ? "ml-2" : "pointer-events-none -ml-[236px] -translate-x-3 opacity-0",
         ].join(" ")}
       >
-        <div className="drag flex h-[52px] shrink-0 items-center justify-end px-2.5">
+        <div className="drag flex h-[46px] shrink-0 items-center justify-end px-2">
           <ToolbarButton onClick={() => setSidebarHidden(true)} aria-label="Hide sidebar" title="Hide Sidebar  ⌃⌘S">
             <Glyph name="sidebar" className="size-[18px]" />
           </ToolbarButton>
         </div>
 
-        <nav aria-label="Projects and people" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
+        <nav aria-label="Projects and people" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
           <SidebarHeading>Projects</SidebarHeading>
           <ul className="flex flex-col gap-px">
             {[undefined, ...projects].map((p) => {
@@ -558,7 +558,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
         </nav>
 
         {/* who is using this Mac: notes are written as this person */}
-        <label className="relative mx-2.5 mb-2.5 flex h-9 items-center gap-2 rounded-md px-2 hover:bg-fill-2">
+        <label className="relative mx-2 mb-2 flex h-11 items-center gap-2.5 rounded-[14px] px-2.5 hover:bg-fill-2">
           <Avatar member={members.find((m) => m.id === me)} size={22} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] leading-tight font-medium">
@@ -588,15 +588,22 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
       </aside>
 
       {/* ---------------------------------------------------- content */}
-      <div className={`relative flex min-w-0 flex-1 flex-col bg-window ${isMac && showSidebar ? "shadow-[-0.5px_0_0_var(--sep)]" : ""}`}>
-        <header className={`drag flex h-[52px] shrink-0 items-center gap-1.5 border-b border-sep pr-2.5 ${showSidebar ? "pl-4" : isMac ? "pl-[78px]" : "pl-2.5"}`}>
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* the scroll edge: content passing under the toolbar softens away */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[76px] bg-canvas/55 backdrop-blur-[8px] [mask-image:linear-gradient(to_bottom,black_40%,transparent)]"
+        />
+        <header className={`drag absolute inset-x-0 top-0 z-20 flex h-[62px] items-center gap-2 pr-2.5 ${showSidebar ? "pl-4" : isMac ? "pl-[84px]" : "pl-3"}`}>
           {!showSidebar ? (
-            <ToolbarButton onClick={() => setSidebarHidden(false)} aria-label="Show sidebar" title="Show Sidebar  ⌃⌘S" disabled={!wide}>
-              <Glyph name="sidebar" className="size-[18px]" />
-            </ToolbarButton>
+            <GlassGroup>
+              <ToolbarButton onClick={() => setSidebarHidden(false)} aria-label="Show sidebar" title="Show Sidebar  ⌃⌘S" disabled={!wide}>
+                <Glyph name="sidebar" className="size-[18px]" />
+              </ToolbarButton>
+            </GlassGroup>
           ) : null}
           <div className="min-w-0 flex-1 px-1">
-            <h1 className="truncate text-[15px] leading-[1.2] font-semibold">{project ? project.name : "All Projects"}</h1>
+            <h1 className="truncate text-[15px] leading-[1.25] font-bold tracking-[-0.01em]">{project ? project.name : "All Projects"}</h1>
             <p className="flex min-w-0 gap-2 truncate text-[11px] leading-[1.3] text-label-2">
               <span className="truncate">{scope}</span>
               <span className="truncate tabular-nums">
@@ -615,6 +622,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
           <Segmented
             label="View"
             iconOnly
+            glass
             value={view}
             onChange={setView}
             options={[
@@ -622,8 +630,8 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
               { value: "list", label: "List", symbol: "list", title: "List  ⌥⌘2" },
               { value: "notes", label: "Notes", symbol: "note", title: "Notes  ⌥⌘3" },
             ]}
-            className="mr-2"
           />
+          <GlassGroup>
           {bridge.popupMenu ? (
             <ToolbarButton
               active={filtered}
@@ -653,10 +661,11 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
           >
             <Glyph name="plus" className="size-[18px]" />
           </ToolbarButton>
+          </GlassGroup>
 
-          <label className="no-drag relative ml-1.5">
+          <label className="glass no-drag relative flex h-9 items-center rounded-full">
             <span className="sr-only">Search</span>
-            <Glyph name="search" className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-label-2" />
+            <Glyph name="search" className="pointer-events-none absolute top-1/2 left-3 size-[15px] -translate-y-1/2 text-label-2" />
             <input
               ref={searchRef}
               type="search"
@@ -670,26 +679,28 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
                 }
               }}
               placeholder="Search"
-              className="h-7 w-[150px] rounded-md bg-fill-2 pr-2 pl-7 text-[13px] text-label outline-none transition-[width,background-color] duration-200 ease-mac focus:w-[230px] focus:bg-control focus:shadow-control lg:w-[190px] [&::-webkit-search-cancel-button]:opacity-60"
+              className="h-9 w-[150px] rounded-full bg-transparent pr-3 pl-8 text-[13px] text-label outline-none transition-[width] duration-300 ease-glass focus:w-[230px] lg:w-[190px] [&::-webkit-search-cancel-button]:opacity-60"
             />
           </label>
           {selected ? (
-            <ToolbarButton
-              active={inspectorOn}
-              onClick={() => setInspectorOn((on) => !on)}
-              aria-label={inspectorOn ? "Hide inspector" : "Show inspector"}
-              title={`${inspectorOn ? "Hide" : "Show"} Inspector  ⌥⌘I`}
-            >
-              <Glyph name="inspector" className="size-[18px]" />
-            </ToolbarButton>
+            <GlassGroup>
+              <ToolbarButton
+                active={inspectorOn}
+                onClick={() => setInspectorOn((on) => !on)}
+                aria-label={inspectorOn ? "Hide inspector" : "Show inspector"}
+                title={`${inspectorOn ? "Hide" : "Show"} Inspector  ⌥⌘I`}
+              >
+                <Glyph name="inspector" className="size-[18px]" />
+              </ToolbarButton>
+            </GlassGroup>
           ) : null}
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <main className="flex min-w-0 flex-1 flex-col">
+          <main className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-mac ${showInspector && roomy ? "pr-[356px]" : ""}`}>
             {view === "board" ? (
               <TaskBoard
-                className="min-h-0 flex-1"
+                className="min-h-0 flex-1 pt-[54px]"
                 tasks={visible}
                 columns={columns}
                 projects={projects}
@@ -751,7 +762,6 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
             <Inspector
               key={selected.id}
               task={selected}
-              overlay={!roomy}
               projects={projects}
               members={members}
               notes={data.notes.filter((n) => n.taskId === selected.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt))}
@@ -785,7 +795,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
       ) : null}
 
       {message ? (
-        <div role="alert" className="fixed bottom-5 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-xl bg-inspector px-4 py-3 text-[13px] shadow-popover">
+        <div role="alert" className="glass glass-strong fixed bottom-5 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-[18px] px-4 py-3 text-[13px]">
           <span className="min-w-0 flex-1">{message}</span>
           <PushButton size="small" onClick={() => setMessage("")}>
             OK
@@ -799,7 +809,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
 /* ---------------------------------------------------------------- sidebar pieces */
 
 function SidebarHeading({ children }: { children: React.ReactNode }) {
-  return <h2 className="mt-4 mb-1 px-2 text-[11px] font-semibold text-label-3 first:mt-1">{children}</h2>
+  return <h2 className="mt-5 mb-1 px-2.5 text-[11px] font-semibold text-label-2 first:mt-1">{children}</h2>
 }
 
 function SidebarRow({
@@ -828,7 +838,7 @@ function SidebarRow({
       aria-current={current && selected ? "page" : undefined}
       aria-pressed={current ? undefined : selected}
       className={[
-        "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[13px]",
+        "flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13px] transition-colors duration-150",
         selected ? "bg-fill-3 font-medium" : "hover:bg-fill",
       ].join(" ")}
     >
@@ -843,7 +853,6 @@ function SidebarRow({
 
 interface InspectorProps {
   task: Task
-  overlay: boolean
   projects: Project[]
   members: Member[]
   notes: Note[]
@@ -872,7 +881,6 @@ function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; ch
 
 function Inspector({
   task,
-  overlay,
   projects,
   members,
   notes,
@@ -892,11 +900,10 @@ function Inspector({
     <aside
       aria-label={`Task ${task.key}`}
       className={[
-        "z-30 flex w-[340px] shrink-0 flex-col border-l border-sep bg-inspector animate-[inspector_220ms_var(--ease-mac)]",
-        overlay ? "absolute top-[52px] right-0 bottom-0 shadow-popover" : "",
+        "glass glass-strong absolute top-[62px] right-2 bottom-2 z-30 flex w-[340px] flex-col rounded-[22px] animate-[inspector_340ms_var(--ease-glass)]",
       ].join(" ")}
     >
-      <div className="flex h-10 shrink-0 items-center gap-1.5 pr-1.5 pl-4 text-xs text-label-2">
+      <div className="flex h-12 shrink-0 items-center gap-1.5 pr-2 pl-4 text-xs text-label-2">
         <ProjectBadge project={project} size={14} />
         <span className="truncate">{project?.name}</span>
         <span className="font-mono text-[11px] text-label-3">{task.key}</span>
@@ -943,7 +950,7 @@ function Inspector({
           />
         </div>
 
-        <div className="divide-y divide-sep rounded-[10px] bg-control shadow-control">
+        <div className="divide-y divide-sep rounded-[14px] bg-glass-inset shadow-control">
           <Row label="Status" htmlFor="i-status">
             <PopUp id="i-status" bare alignRight value={task.status} onChange={(e) => onChange({ status: e.target.value as TaskStatus })}>
               {columns.map((c) => (
@@ -1000,7 +1007,7 @@ function Inspector({
           </Row>
         </div>
 
-        <div className="divide-y divide-sep rounded-[10px] bg-control shadow-control">
+        <div className="divide-y divide-sep rounded-[14px] bg-glass-inset shadow-control">
           <Row label="Project" htmlFor="i-project">
             <PopUp id="i-project" bare alignRight value={task.projectId} onChange={(e) => onChange({ projectId: e.target.value })} className="max-w-[190px]">
               {projects.map((p) => (
@@ -1049,7 +1056,7 @@ function Inspector({
         />
       </div>
 
-      <footer className="flex h-11 shrink-0 items-center gap-2 border-t border-sep px-3">
+      <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-sep px-3.5">
         <span className="flex-1 truncate text-[11px] text-label-3">Changes are saved as you make them</span>
         <PushButton variant="destructive" size="small" onClick={onDelete} title="⌘⌫">
           <Glyph name="trash" className="size-3.5" />

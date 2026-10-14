@@ -69,8 +69,8 @@ export function CredentialsSheet({ project, members, credentials, onSave, onTest
   const team = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]
 
   return (
-    <div className="fixed inset-x-0 top-[52px] bottom-0 z-50 flex justify-center">
-      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/[0.08] animate-[fade_200ms_ease-out]" />
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[11vh]">
+      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/[0.12] animate-[fade_240ms_ease-out]" />
       <form
         ref={sheetRef}
         role="dialog"
@@ -80,10 +80,10 @@ export function CredentialsSheet({ project, members, credentials, onSave, onTest
           e.preventDefault()
           if (canSave) onSave(value)
         }}
-        className="relative flex h-fit w-[480px] max-w-[calc(100%-2rem)] origin-top flex-col gap-4 rounded-b-xl bg-inspector p-5 shadow-popover animate-[sheet_260ms_var(--ease-mac)]"
+        className="glass glass-strong relative flex h-fit w-[500px] max-w-[calc(100%-2rem)] flex-col gap-4 rounded-[26px] p-6 animate-[sheet_380ms_var(--ease-glass)]"
       >
         <div className="flex gap-4">
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-[#f4a35f] to-[#e57d34] text-white shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4),0_1px_3px_rgba(150,70,10,0.3)]">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-[14px] bg-gradient-to-b from-[#f6ac6c] to-[#e57d34] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_4px_12px_rgba(200,100,30,0.3)]">
             <Glyph name="key" className="size-7" />
           </span>
           <div className="min-w-0">

@@ -163,12 +163,12 @@ export function ListView({
       onClick={(e) => {
         if (e.target === e.currentTarget) onSelect(null)
       }}
-      className="min-h-0 flex-1 overflow-auto outline-none"
+      className="min-h-0 flex-1 overflow-auto pt-[62px] outline-none"
     >
-      <div className="min-w-[44rem]">
+      <div className="min-w-[44rem] pt-1">
         <div
           role="row"
-          className={`${grid} sticky top-0 z-20 h-7 border-b px-1.5 border-sep bg-window/85 text-xs text-label-2 backdrop-blur-xl [&>*+*]:border-l [&>*+*]:border-sep`}
+          className={`${grid} glass sticky top-[62px] z-20 mx-2 h-8 rounded-full px-1.5 text-xs text-label-2 [&>*+*]:border-l [&>*+*]:border-sep`}
         >
           {heading("title", "Title")}
           {showProject ? heading("project", "Project") : null}
@@ -183,7 +183,7 @@ export function ListView({
           <div role="rowgroup" key={column.id} aria-label={column.label}>
             <div
               role="row"
-              className="sticky top-7 z-10 flex h-7 items-end gap-1.5 bg-window/85 px-3 pb-1 text-xs font-semibold text-label-2 backdrop-blur-xl"
+              className="flex h-9 items-end gap-1.5 px-4 pb-1.5 text-xs font-semibold text-label-2"
             >
               <span role="gridcell">{column.label}</span>
               <span className="font-normal text-label-3 tabular-nums">{rows.length}</span>
@@ -216,7 +216,7 @@ export function ListView({
                   }}
                   className={[
                     grid,
-                    "mx-1.5 h-[30px] items-center rounded-md text-[13px]",
+                    "mx-2 h-8 items-center rounded-[10px] text-[13px]",
                     strong ? "bg-accent" : selected ? "bg-fill-3" : i % 2 ? "bg-fill" : "",
                   ].join(" ")}
                 >
