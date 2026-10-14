@@ -1,29 +1,128 @@
 import * as React from "react"
 
-import type { Member } from "./pm-data"
+import type { Member, Project } from "./pm-data"
 
-/** Small shared pieces of the app's interface. */
+/**
+ * The app's controls, drawn to Mac metrics: 13pt system text, 28pt toolbar
+ * buttons, 6pt corners, hairline edges, and the accent colour for selection.
+ */
 
-export const INK = "#242723"
-export const MUTED = "#6B6F66"
 export const ORANGE = "#EE8B46"
-export const DANGER = "#B23A26"
 
-const MEMBER_TINT: Record<string, string> = { juthi: "#E9C9A8", teddy: "#C9D6C3", hossain: "#D6CDE6" }
+/* ---------------------------------------------------------------- symbols */
 
-export function Avatar({ member, size = 24 }: { member?: Member; size?: number }) {
+// line symbols in the manner of SF Symbols: 20pt grid, 1.5pt strokes, round joins
+const paths = {
+  sidebar: (
+    <>
+      <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.75" />
+      <path d="M7.75 3.75v12.5M4.75 6.75h1M4.75 9h1" />
+    </>
+  ),
+  board: (
+    <>
+      <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.75" />
+      <path d="M7.6 3.75v12.5M12.4 3.75v12.5" />
+    </>
+  ),
+  list: <path d="M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.75 5.5h.01M3.75 10h.01M3.75 14.5h.01" strokeWidth="1.6" />,
+  note: (
+    <>
+      <path d="M5 3.25h10A1.75 1.75 0 0 1 16.75 5v6.5l-5.25 5.25H5A1.75 1.75 0 0 1 3.25 15V5A1.75 1.75 0 0 1 5 3.25Z" />
+      <path d="M16.75 11.5H13.25a1.75 1.75 0 0 0-1.75 1.75v3.5M6.75 7.25h6.5M6.75 10.25h3.75" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="7" cy="12.75" r="3.75" />
+      <path d="M9.75 10 16.5 3.25M14 5.75l2 2M12.25 7.5l1.5 1.5" />
+    </>
+  ),
+  plus: <path d="M10 4.25v11.5M4.25 10h11.5" />,
+  search: (
+    <>
+      <circle cx="8.75" cy="8.75" r="5" />
+      <path d="m12.5 12.5 4 4" />
+    </>
+  ),
+  filter: (
+    <>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M6.5 8h7M7.75 10.5h4.5M9 13h2" />
+    </>
+  ),
+  filterOn: (
+    <>
+      <circle cx="10" cy="10" r="7.25" fill="currentColor" stroke="none" />
+      <path d="M6.5 8h7M7.75 10.5h4.5M9 13h2" stroke="var(--window)" />
+    </>
+  ),
+  xmark: <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />,
+  trash: (
+    <path d="M3.75 5.5h12.5M8 5.5V4.25c0-.55.45-1 1-1h2c.55 0 1 .45 1 1V5.5M5.25 5.5l.7 10.1c.05.65.6 1.15 1.25 1.15h5.6c.65 0 1.2-.5 1.25-1.15l.7-10.1M8.5 8.5v5M11.5 8.5v5" />
+  ),
+  tray: (
+    <>
+      <path d="M3.25 11.25 5.4 4.6c.17-.5.63-.85 1.16-.85h6.88c.53 0 1 .34 1.16.85l2.15 6.65V15c0 .69-.56 1.25-1.25 1.25h-11c-.69 0-1.25-.56-1.25-1.25v-3.75Z" />
+      <path d="M3.25 11.25h3.5l1 1.75h4.5l1-1.75h3.5" />
+    </>
+  ),
+  chevrons: <path d="m6.5 7.75 3.5-3.25 3.5 3.25M6.5 12.25l3.5 3.25 3.5-3.25" />,
+  chevronDown: <path d="m5.5 8 4.5 4.5L14.5 8" />,
+  person: (
+    <>
+      <circle cx="10" cy="6.75" r="3" />
+      <path d="M4.25 16.25c.6-2.9 2.95-4.75 5.75-4.75s5.15 1.85 5.75 4.75" />
+    </>
+  ),
+  ellipsis: <path d="M5 10h.01M10 10h.01M15 10h.01" strokeWidth="2.4" />,
+  arrowUpRight: <path d="M7 13 13 7M8 6.75h5.25V12" />,
+  inspector: (
+    <>
+      <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.75" />
+      <path d="M12.25 3.75v12.5M14.25 6.75h1M14.25 9h1" />
+    </>
+  ),
+} satisfies Record<string, React.ReactNode>
+
+export type SymbolName = keyof typeof paths
+
+export function Glyph({ name, className = "size-4", label }: { name: SymbolName; className?: string; label?: string }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      className={`shrink-0 ${className}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      {paths[name]}
+    </svg>
+  )
+}
+
+/* ---------------------------------------------------------------- people and projects */
+
+const MEMBER_TINT: Record<string, string> = { juthi: "#E7C3A0", teddy: "#BFD0B8", hossain: "#CEC3E2" }
+
+export function Avatar({ member, size = 22 }: { member?: Member; size?: number }) {
   return (
     <span
       aria-hidden="true"
       style={{
         width: size,
         height: size,
-        fontSize: size * 0.45,
+        fontSize: Math.round(size * 0.46),
         background: member ? (MEMBER_TINT[member.id] ?? "#E4DED0") : "transparent",
       }}
       className={[
-        "inline-flex shrink-0 items-center justify-center rounded-full font-bold text-[#242723]",
-        member ? "" : "border border-dashed border-[#9D9F96]",
+        "inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-[#2b2a26]",
+        member ? "" : "border border-dashed border-label-3",
       ].join(" ")}
     >
       {member ? member.name[0] : ""}
@@ -31,42 +130,176 @@ export function Avatar({ member, size = 24 }: { member?: Member; size?: number }
   )
 }
 
-export function Dot({ color }: { color: string }) {
-  return <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: color }} />
-}
-
-export function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="font-sans text-[11px] font-semibold text-[#4D5149]">{children}</kbd>
-}
-
-export function Eyebrow({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <span className={`font-mono text-[11px] tracking-wide text-[#6B6F66] uppercase ${className}`}>{children}</span>
-}
-
-export const fieldClass =
-  "h-10 w-full rounded-xl border border-[#242723]/15 bg-white px-3 text-sm outline-none focus:border-[#EE8B46] focus:ring-2 focus:ring-[#EE8B46]/30"
-
-export const secondaryButton =
-  "h-9 rounded-xl border border-[#9D9F96] bg-[#F1F2E8] px-3.5 text-sm font-semibold hover:bg-[#E9EADF] focus-visible:outline-2 focus-visible:outline-[#EE8B46] disabled:opacity-40"
-
-export const primaryButton =
-  "h-9 rounded-2xl bg-[#EE8B46] px-4 text-sm font-bold hover:brightness-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#242723] disabled:opacity-40"
-
-/** The key icon used for credentials. */
-export function KeyIcon({ className = "size-4" }: { className?: string }) {
+/** A project's coloured badge, as the lists in Reminders have. */
+export function ProjectBadge({ project, size = 20 }: { project?: Pick<Project, "color" | "name">; size?: number }) {
+  if (!project) {
+    return (
+      <span
+        aria-hidden="true"
+        style={{ width: size, height: size }}
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#77786f] text-white"
+      >
+        <Glyph name="tray" className="size-[62%]" />
+      </span>
+    )
+  }
   return (
-    <svg aria-hidden="true" viewBox="0 0 20 20" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="7" cy="12.5" r="3.75" />
-      <path d="M9.8 9.9 16.5 3.2M14 5.7l2 2M12.2 7.5l1.6 1.6" />
-    </svg>
+    <span
+      aria-hidden="true"
+      style={{ width: size, height: size, background: project.color, fontSize: Math.round(size * 0.5) }}
+      className="inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white"
+    >
+      {project.name[0].toUpperCase()}
+    </span>
   )
 }
 
-export function NoteIcon({ className = "size-4" }: { className?: string }) {
+export function Dot({ color, className = "size-2" }: { color: string; className?: string }) {
+  return <span aria-hidden="true" className={`shrink-0 rounded-full ${className}`} style={{ background: color }} />
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+type ButtonProps = React.ComponentPropsWithoutRef<"button">
+
+/** A borderless toolbar button: a symbol that shows a soft plate on hover. */
+export const ToolbarButton = React.forwardRef<HTMLButtonElement, ButtonProps & { active?: boolean }>(
+  ({ className = "", active, children, ...props }, ref) => (
+    <button
+      ref={ref}
+      type="button"
+      className={[
+        "no-drag flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 transition-colors duration-100",
+        active ? "text-accent-ink" : "text-label-2 hover:text-label",
+        "hover:bg-fill-2 active:bg-fill-3 disabled:opacity-35 disabled:hover:bg-transparent",
+        className,
+      ].join(" ")}
+      {...props}
+    >
+      {children}
+    </button>
+  )
+)
+ToolbarButton.displayName = "ToolbarButton"
+
+const PUSH = {
+  default: "bg-control text-label shadow-control hover:brightness-[0.98] active:brightness-95",
+  primary: "bg-accent text-on-accent font-semibold shadow-[0_0_0_0.5px_rgba(120,60,10,0.35),0_1px_1.5px_rgba(120,60,10,0.18)] hover:brightness-[1.04] active:brightness-95",
+  plain: "text-label-2 hover:bg-fill-2 hover:text-label active:bg-fill-3",
+  destructive: "text-danger hover:bg-fill-2 active:bg-fill-3",
+} as const
+
+/** A Mac push button: 24pt tall, 6pt corners. */
+export const PushButton = React.forwardRef<HTMLButtonElement, ButtonProps & { variant?: keyof typeof PUSH; size?: "small" | "regular" }>(
+  ({ className = "", variant = "default", size = "regular", ...props }, ref) => (
+    <button
+      ref={ref}
+      type="button"
+      className={[
+        "no-drag inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[filter,background-color] duration-100",
+        size === "small" ? "h-[22px] px-2.5 text-xs" : "h-7 px-3.5 text-[13px]",
+        "disabled:pointer-events-none disabled:opacity-40",
+        PUSH[variant],
+        className,
+      ].join(" ")}
+      {...props}
+    />
+  )
+)
+PushButton.displayName = "PushButton"
+
+/* ---------------------------------------------------------------- segmented control */
+
+interface SegmentedProps<T extends string> {
+  label: string
+  value: T
+  onChange: (value: T) => void
+  options: { value: T; label: string; symbol?: SymbolName; title?: string; badge?: number }[]
+  /** Show symbols only (labels become tooltips and accessible names). */
+  iconOnly?: boolean
+  className?: string
+}
+
+export function Segmented<T extends string>({ label, value, onChange, options, iconOnly, className = "" }: SegmentedProps<T>) {
   return (
-    <svg aria-hidden="true" viewBox="0 0 20 20" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4.5 3.25h11a1.25 1.25 0 0 1 1.25 1.25v7.75l-4.5 4.5H4.5A1.25 1.25 0 0 1 3.25 15.5v-11A1.25 1.25 0 0 1 4.5 3.25Z" />
-      <path d="M16.75 12.25H13.5a1.25 1.25 0 0 0-1.25 1.25v3.25M6.5 7.25h7M6.5 10.25h4" />
-    </svg>
+    <div role="radiogroup" aria-label={label} className={`no-drag flex h-7 shrink-0 items-center rounded-md bg-fill-2 p-[2px] ${className}`}>
+      {options.map((o) => {
+        const on = o.value === value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            aria-label={iconOnly ? o.label : undefined}
+            title={o.title ?? (iconOnly ? o.label : undefined)}
+            onClick={() => onChange(o.value)}
+            className={[
+              "flex h-6 items-center justify-center gap-1.5 rounded-[5px] text-[13px] transition-[background-color,box-shadow,color] duration-150",
+              iconOnly ? "w-9" : "px-3",
+              on ? "bg-control text-label shadow-control" : "text-label-2 hover:text-label",
+            ].join(" ")}
+          >
+            {o.symbol ? <Glyph name={o.symbol} className="size-[15px]" /> : null}
+            {iconOnly ? null : o.label}
+            {o.badge ? <span className="text-[11px] text-label-3 tabular-nums">{o.badge}</span> : null}
+          </button>
+        )
+      })}
+    </div>
   )
 }
+
+/* ---------------------------------------------------------------- form controls */
+
+/** A Mac pop-up button: a native <select> (it opens the real menu) with the up-down chevrons. */
+export function PopUp({
+  className = "",
+  bare,
+  alignRight,
+  children,
+  ...props
+}: React.ComponentPropsWithoutRef<"select"> & { bare?: boolean; alignRight?: boolean }) {
+  return (
+    <span className={`relative inline-flex min-w-0 items-center ${className}`}>
+      <select
+        className={[
+          "h-6 w-full min-w-0 appearance-none truncate rounded-md pr-6 pl-2 text-[13px] text-label outline-none",
+          bare ? "bg-transparent hover:bg-fill-2" : "bg-control shadow-control",
+          alignRight ? "[text-align-last:right]" : "",
+        ].join(" ")}
+        {...props}
+      >
+        {children}
+      </select>
+      <Glyph name="chevrons" className="pointer-events-none absolute right-1.5 size-3 text-label-2" />
+    </span>
+  )
+}
+
+/** The Mac switch. */
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (on: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={[
+        "relative h-[18px] w-8 shrink-0 rounded-full transition-colors duration-200 ease-mac",
+        checked ? "bg-accent" : "bg-fill-3",
+      ].join(" ")}
+    >
+      <span
+        className={[
+          "absolute top-[2px] left-[2px] size-[14px] rounded-full bg-white shadow-[0_0.5px_1.5px_rgba(0,0,0,0.3)] transition-transform duration-200 ease-mac",
+          checked ? "translate-x-[14px]" : "",
+        ].join(" ")}
+      />
+    </button>
+  )
+}
+
+export const textField =
+  "h-7 w-full min-w-0 rounded-md bg-control px-2 text-[13px] text-label shadow-control outline-none focus-visible:outline-3 focus-visible:outline-offset-1"

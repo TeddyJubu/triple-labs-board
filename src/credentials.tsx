@@ -1,18 +1,20 @@
 import * as React from "react"
 
-import type { CredentialsLink, Project } from "./pm-data"
-import { DANGER, Eyebrow, KeyIcon, fieldClass, primaryButton, secondaryButton } from "./ui"
+import type { CredentialsLink, Member, Project } from "./pm-data"
+import { Glyph, PushButton, textField } from "./ui"
 
 /**
- * Linking a project to its credentials note in Apple Notes.
+ * Linking a project to its credentials note in Apple Notes, as a Mac sheet that
+ * drops from the toolbar.
  *
  * The board stores only the note's title (and, optionally, its share link). The
  * logins themselves stay in Notes, where the team shares the note through iCloud
  * and can lock it with the Mac's password or Touch ID.
  */
 
-interface CredentialsDialogProps {
+interface CredentialsSheetProps {
   project: Project
+  members: Member[]
   credentials?: CredentialsLink
   onSave: (credentials: CredentialsLink | null) => void
   onTest: (credentials: CredentialsLink) => Promise<{ ok: boolean; error?: string }>
@@ -21,18 +23,38 @@ interface CredentialsDialogProps {
 
 const LINK = /^(https:\/\/www\.icloud\.com\/notes\/|applenotes:)/i
 
-export function CredentialsDialog({ project, credentials, onSave, onTest, onClose }: CredentialsDialogProps) {
-  const [title, setTitle] = React.useState(credentials?.noteTitle ?? `${project.name} · credentials`)
+export function CredentialsSheet({ project, members, credentials, onSave, onTest, onClose }: CredentialsSheetProps) {
+  const [title, setTitle] = React.useState(credentials?.noteTitle ?? `${project.name} credentials`)
   const [link, setLink] = React.useState(credentials?.link ?? "")
   const [result, setResult] = React.useState<{ ok: boolean; error?: string } | null>(null)
+  const [testing, setTesting] = React.useState(false)
   const titleRef = React.useRef<HTMLInputElement>(null)
+  const sheetRef = React.useRef<HTMLFormElement>(null)
   const closeRef = React.useRef(onClose)
   closeRef.current = onClose
 
   React.useEffect(() => {
     const returnTo = document.activeElement as HTMLElement | null
     titleRef.current?.select()
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault()
+        closeRef.current()
+      }
+      if (e.key === "Tab" && sheetRef.current) {
+        // the keyboard stays in the sheet while it is open
+        const items = Array.from(sheetRef.current.querySelectorAll<HTMLElement>("input, button:not(:disabled), summary"))
+        const first = items[0]
+        const last = items[items.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
     window.addEventListener("keydown", onKey)
     return () => {
       window.removeEventListener("keydown", onKey)
@@ -43,11 +65,14 @@ export function CredentialsDialog({ project, credentials, onSave, onTest, onClos
   const linkOk = link.trim() === "" || LINK.test(link.trim())
   const value: CredentialsLink = { noteTitle: title.trim(), ...(link.trim() ? { link: link.trim() } : {}) }
   const canSave = value.noteTitle.length > 0 && linkOk
+  const names = members.map((m) => m.name)
+  const team = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh]">
-      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-[#242723]/25 backdrop-blur-[2px]" />
+    <div className="fixed inset-x-0 top-[52px] bottom-0 z-50 flex justify-center">
+      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/[0.08] animate-[fade_200ms_ease-out]" />
       <form
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="credentials-title"
@@ -55,84 +80,89 @@ export function CredentialsDialog({ project, credentials, onSave, onTest, onClos
           e.preventDefault()
           if (canSave) onSave(value)
         }}
-        className="relative mx-4 flex w-full max-w-lg flex-col gap-4 rounded-3xl bg-[#F5F4EE] p-6 shadow-[0_30px_60px_rgba(36,39,35,0.25)]"
+        className="relative flex h-fit w-[480px] max-w-[calc(100%-2rem)] origin-top flex-col gap-4 rounded-b-xl bg-inspector p-5 shadow-popover animate-[sheet_260ms_var(--ease-mac)]"
       >
-        <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#242723] text-[#F5F4EE]">
-            <KeyIcon className="size-5" />
+        <div className="flex gap-4">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-[#f4a35f] to-[#e57d34] text-white shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4),0_1px_3px_rgba(150,70,10,0.3)]">
+            <Glyph name="key" className="size-7" />
           </span>
-          <div>
-            <Eyebrow>{project.name}</Eyebrow>
-            <h2 id="credentials-title" className="text-lg font-extrabold tracking-tight">
-              Credentials note
+          <div className="min-w-0">
+            <h2 id="credentials-title" className="text-[13px] font-bold">
+              Link {project.name}'s credentials note
             </h2>
-            <p className="mt-1 text-sm leading-relaxed text-[#4D5149]">
-              Keep this project's logins and keys in one shared note in Apple Notes. The board only remembers
-              which note it is, so the passwords never leave Notes.
+            <p className="mt-1 text-xs leading-relaxed text-label-2">
+              Logins and keys stay in one shared note in Apple Notes. The board only remembers which note it is, so
+              passwords never leave Notes.
             </p>
           </div>
         </div>
 
-        <label className="flex flex-col gap-1.5">
-          <Eyebrow>Note title in Apple Notes</Eyebrow>
-          <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} className={fieldClass} />
-          <span className="text-xs text-[#6B6F66]">Exactly as it appears in Notes. This is how the note is found.</span>
-        </label>
+        <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2.5 pl-16">
+          <label htmlFor="cred-title" className="text-right text-[13px]">
+            Note title:
+          </label>
+          <input id="cred-title" ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} className={textField} />
+          <span />
+          <p className="-mt-1 text-[11px] text-label-2">Exactly as it appears in Notes. This is how the note is found.</p>
 
-        <label className="flex flex-col gap-1.5">
-          <Eyebrow>Share link (optional)</Eyebrow>
+          <label htmlFor="cred-link" className="text-right text-[13px]">
+            Share link:
+          </label>
           <input
+            id="cred-link"
             value={link}
             onChange={(e) => setLink(e.target.value)}
-            placeholder="https://www.icloud.com/notes/…"
-            className={fieldClass}
+            placeholder="Optional"
+            aria-invalid={!linkOk}
+            className={`${textField} ${linkOk ? "" : "shadow-[0_0_0_1px_var(--danger)]"}`}
           />
-          <span className="text-xs" style={{ color: linkOk ? "#6B6F66" : DANGER }}>
+          <span />
+          <p className="-mt-1 text-[11px]" style={{ color: linkOk ? "var(--label-2)" : "var(--danger)" }}>
             {linkOk
-              ? "In Notes: Share › Copy Link. Used if the title can't be found, for example on a teammate's Mac."
-              : "That doesn't look like a link from Apple Notes."}
-          </span>
-        </label>
+              ? "From Notes: Share › Copy Link. Used when the title isn't found on this Mac."
+              : "Paste a link copied from Apple Notes. It starts with https://www.icloud.com/notes/."}
+          </p>
+        </div>
 
-        <details className="rounded-2xl bg-[#EFEBE1]/70 px-4 py-3 text-sm text-[#4D5149]">
-          <summary className="cursor-default font-semibold text-[#242723]">Setting up the shared note</summary>
-          <ol className="mt-2 list-decimal space-y-1 pl-5">
-            <li>In Notes, make a note with the title above and put the project's logins in it.</li>
-            <li>Share › Collaborate, and invite Juthi, Teddy and Hossain with "Can make changes".</li>
-            <li>Note menu › Lock Note, so it opens only with the Mac's password or Touch ID.</li>
+        <details className="group ml-16 text-xs text-label-2">
+          <summary className="flex w-fit list-none items-center gap-1 rounded text-label [&::-webkit-details-marker]:hidden">
+            <Glyph name="chevronDown" className="size-3 -rotate-90 transition-transform group-open:rotate-0" />
+            Setting up the shared note
+          </summary>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 leading-relaxed">
+            <li>In Notes, create a note with the title above and put the project's logins in it.</li>
+            <li>Choose Share › Collaborate and invite {team} with “Can make changes”.</li>
+            <li>Choose Note › Lock Note, so it opens only with the Mac's password or Touch ID.</li>
           </ol>
         </details>
 
         {result ? (
-          <p className="text-sm font-semibold" style={{ color: result.ok ? "#3C6B45" : DANGER }}>
+          <p role="status" className="ml-16 flex items-center gap-1.5 text-xs" style={{ color: result.ok ? "var(--label-2)" : "var(--danger)" }}>
             {result.ok ? "Found it. Notes is showing the note." : result.error}
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="flex items-center gap-2 pt-1">
           {credentials ? (
-            <button
-              type="button"
-              onClick={() => onSave(null)}
-              className="h-9 rounded-xl px-3 text-sm font-semibold text-[#B23A26] hover:bg-[#B23A26]/[0.08] focus-visible:outline-2 focus-visible:outline-[#EE8B46]"
-            >
-              Remove link
-            </button>
+            <PushButton variant="destructive" onClick={() => onSave(null)}>
+              Remove Link
+            </PushButton>
           ) : null}
-          <button
-            type="button"
-            disabled={!canSave}
-            onClick={async () => setResult(await onTest(value))}
-            className={`${secondaryButton} ml-auto`}
+          <PushButton
+            className="ml-auto"
+            disabled={!canSave || testing}
+            onClick={async () => {
+              setTesting(true)
+              setResult(await onTest(value))
+              setTesting(false)
+            }}
           >
-            Test
-          </button>
-          <button type="button" onClick={onClose} className={secondaryButton}>
-            Cancel
-          </button>
-          <button type="submit" disabled={!canSave} className={primaryButton}>
+            {testing ? "Opening…" : "Test"}
+          </PushButton>
+          <PushButton onClick={onClose}>Cancel</PushButton>
+          <PushButton type="submit" variant="primary" disabled={!canSave}>
             Save
-          </button>
+          </PushButton>
         </div>
       </form>
     </div>

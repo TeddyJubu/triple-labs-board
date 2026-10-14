@@ -30,7 +30,7 @@ const noise = (frequency: string, octaves: number, seed: number, matrix: string,
   )}")`
 
 /** Pale kraft card: faint dark flecks, pale flecks and long fibres over a light warm beige. */
-const kraft: React.CSSProperties = {
+const kraftLight: React.CSSProperties = {
   backgroundColor: "#e8dfd0",
   backgroundImage: [
     noise("0.9", 2, 4, "0 0 0 0 0.25  0 0 0 0 0.17  0 0 0 0 0.09  0.39 0 0 0 -0.18", 240),
@@ -40,7 +40,29 @@ const kraft: React.CSSProperties = {
   boxShadow: "inset 0 1px 0 rgba(255, 250, 240, 0.45), inset 0 0 0 1px rgba(92, 64, 30, 0.1)",
 }
 
-export interface TaskBoardProps extends React.ComponentPropsWithoutRef<"div"> {
+/** In dark appearance the trays are dark brown board, so the paper tickets still read as paper. */
+const kraftDark: React.CSSProperties = {
+  backgroundColor: "#35302a",
+  backgroundImage: [
+    noise("0.9", 2, 4, "0 0 0 0 0.05  0 0 0 0 0.03  0 0 0 0 0.01  0.45 0 0 0 -0.2", 240),
+    noise("0.7", 2, 9, "0 0 0 0 0.85  0 0 0 0 0.75  0 0 0 0 0.6  0.16 0 0 0 -0.09", 240),
+    noise("0.015 0.2", 2, 2, "0 0 0 0 0.1  0 0 0 0 0.07  0 0 0 0 0.03  0.25 0 0 0 -0.1", 360),
+  ].join(", "),
+  boxShadow: "inset 0 1px 0 rgba(255, 240, 220, 0.06), inset 0 0 0 1px rgba(0, 0, 0, 0.25)",
+}
+
+/** Both trays as CSS variables; the stylesheet picks one by the Mac's appearance. */
+const kraft = {
+  "--tray-light": kraftLight.backgroundImage,
+  "--tray-light-edge": kraftLight.boxShadow,
+  "--tray-dark": kraftDark.backgroundImage,
+  "--tray-dark-edge": kraftDark.boxShadow,
+} as React.CSSProperties
+const trayClass =
+  "bg-[#e8dfd0] [background-image:var(--tray-light)] [box-shadow:var(--tray-light-edge)] text-[#3b2a17] " +
+  "dark:bg-[#35302a] dark:[background-image:var(--tray-dark)] dark:[box-shadow:var(--tray-dark-edge)] dark:text-[#eadcc8]"
+
+export interface TaskBoardProps extends Omit<React.ComponentPropsWithoutRef<"div">, "onSelect"> {
   /** The tasks to show, in board order. */
   tasks: Task[]
   columns: BoardColumn[]
@@ -51,8 +73,16 @@ export interface TaskBoardProps extends React.ComponentPropsWithoutRef<"div"> {
    * or null when it is last in the column.
    */
   onMove: (taskId: string, status: TaskStatus, beforeId: string | null) => void
-  /** A ticket was clicked, tapped, or opened with Enter. */
+  /** The selected ticket, shown in the inspector. */
+  selectedId?: string | null
+  /** A ticket was clicked or tapped (or the empty board, with null). */
+  onSelect?: (task: Task | null) => void
+  /** Return on a ticket, or a double-click: go to the inspector. */
   onOpen?: (task: Task) => void
+  /** A right-click on a ticket. */
+  onMenu?: (task: Task, at: { x: number; y: number }) => void
+  /** The + in a column's heading. */
+  onAdd?: (status: TaskStatus) => void
   /** Shown in an empty column. */
   emptyLabel?: string
 }
@@ -92,8 +122,12 @@ function TaskBoard({
   projects,
   members,
   onMove,
+  selectedId,
+  onSelect,
   onOpen,
-  emptyLabel = "Nothing here",
+  onMenu,
+  onAdd,
+  emptyLabel = "No tasks",
   className,
   ...props
 }: TaskBoardProps) {
@@ -458,11 +492,18 @@ function TaskBoard({
         onPointerDown={onCardPointerDown(ticket)}
         onDragStart={(event) => event.preventDefault()}
         onClick={() => {
-          if (!dragged.current && !carryRef.current) onOpen?.(ticket)
+          if (!dragged.current && !carryRef.current) onSelect?.(ticket)
+        }}
+        onDoubleClick={() => onOpen?.(ticket)}
+        onFocus={() => {
+          if (!carryRef.current && selectedId && selectedId !== ticket.id) onSelect?.(ticket)
         }}
         onContextMenu={(event) => {
-          // a long press picks the ticket up; it must not also open the phone's menu
-          if (touching.current || carryRef.current) event.preventDefault()
+          event.preventDefault()
+          // a long press picks the ticket up; it must not also open a menu
+          if (touching.current || carryRef.current) return
+          onSelect?.(ticket)
+          onMenu?.(ticket, { x: event.clientX, y: event.clientY })
         }}
         onKeyDown={(event) => {
           if (event.key === "[") step(ticket, -1)
@@ -473,9 +514,13 @@ function TaskBoard({
             onOpen?.(ticket)
           }
         }}
+        aria-selected={ticket.id === selectedId}
         className={[
-          "cursor-grab rounded-md outline-none select-none [-webkit-touch-callout:none]",
-          "focus-visible:ring-2 focus-visible:ring-[#EE8B46] focus-visible:ring-offset-4 focus-visible:ring-offset-[#e8dfd0]",
+          "rounded-md outline-none select-none [-webkit-touch-callout:none]",
+          // selected: the accent halo, as the Finder draws around a selected icon
+          ticket.id === selectedId
+            ? "shadow-[0_0_0_2.5px_var(--accent),0_0_0_6px_color-mix(in_srgb,var(--accent)_28%,transparent)]"
+            : "focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_60%,transparent)]",
         ].join(" ")}
       />
     </li>
@@ -486,14 +531,19 @@ function TaskBoard({
 
   return (
     <div
-      className={["flex h-full min-h-0 flex-col [color-scheme:light]", className].filter(Boolean).join(" ")}
+      className={["flex h-full min-h-0 flex-col", className].filter(Boolean).join(" ")}
       {...props}
     >
 
       <div
         ref={boardRef}
+        onClick={(event) => {
+          // a click on the bare board clears the selection
+          const target = event.target as HTMLElement
+          if (!target.closest("[data-ticket-id], button")) onSelect?.(null)
+        }}
         className={[
-          "flex min-h-0 flex-1 gap-3 overflow-x-auto overscroll-x-contain px-3 pb-3 max-md:gap-2 max-md:px-2 max-md:pb-2",
+          "flex min-h-0 flex-1 gap-2.5 overflow-x-auto overscroll-x-contain px-3 pt-3 pb-3",
           // on phones the board pages one column at a time, except while a ticket is being carried
           carry ? "[&_[data-ticket-id]]:pointer-events-none" : "max-md:snap-x max-md:snap-mandatory max-md:scroll-px-2",
         ].join(" ")}
@@ -512,18 +562,35 @@ function TaskBoard({
               data-column={column.id}
               style={kraft}
               className={[
-                "flex h-full min-w-[min(26rem,calc(100%-1rem))] flex-1 flex-col rounded-2xl text-[#3b2a17] transition-shadow duration-200 max-md:shrink-0 max-md:snap-start",
-                isTarget ? "ring-2 ring-[#EE8B46]/80" : "",
+                "group/column flex h-full min-w-[min(23rem,calc(100%-1rem))] flex-1 flex-col rounded-xl max-md:shrink-0 max-md:snap-start",
+                trayClass,
+                isTarget ? "outline-2 outline-accent" : "",
               ].join(" ")}
             >
-              <header className="flex items-center gap-1.5 px-3 py-3 text-sm font-semibold">
-                <span>{column.label}</span>
-                <span className="font-normal text-[#5a4327]">{count}</span>
+              <header className="flex h-10 items-center gap-1.5 pr-1.5 pl-3.5 text-[13px] font-semibold">
+                <h2>{column.label}</h2>
+                <span className="font-normal tabular-nums opacity-60">{count}</span>
+                {onAdd ? (
+                  <button
+                    type="button"
+                    onClick={() => onAdd(column.id)}
+                    aria-label={`New task in ${column.label}`}
+                    title={`New task in ${column.label}`}
+                    className={[
+                      "ml-auto flex size-6 items-center justify-center rounded-md opacity-0 transition-opacity group-hover/column:opacity-100 focus-visible:opacity-100",
+                      "hover:bg-[#3b2a17]/10 dark:hover:bg-white/10",
+                    ].join(" ")}
+                  >
+                    <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                      <path d="M10 4.5v11M4.5 10h11" />
+                    </svg>
+                  </button>
+                ) : null}
               </header>
 
-              <ul className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-3 pt-0.5 pb-4 max-md:px-2">
+              <ul className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-3 pt-1.5 pb-4 max-md:px-2">
                 {rows.length === 0 ? (
-                  <li className="m-auto pb-10 text-sm text-[#4f3b22]">{emptyLabel}</li>
+                  <li className="m-auto pb-10 text-[13px] opacity-60">{emptyLabel}</li>
                 ) : null}
                 {/* One keyed list, so React keeps each ticket's element when it changes role.
                     The carried ticket stays in the page, invisible, in the column it came from: a finger's

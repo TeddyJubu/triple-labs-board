@@ -1,7 +1,7 @@
 import * as React from "react"
 
 import { timeAgo, type CredentialsLink, type Member, type Note, type Project, type Task } from "./pm-data"
-import { Avatar, DANGER, Dot, Eyebrow, KeyIcon, NoteIcon, primaryButton, secondaryButton } from "./ui"
+import { Avatar, Glyph, PopUp, ProjectBadge, PushButton, Segmented } from "./ui"
 
 /**
  * Notes: anyone can write a note on any ticket, to remember something. Every note
@@ -33,6 +33,18 @@ export function useMe(members: Member[]) {
   return [members.some((m) => m.id === me) ? me : "", setMe] as const
 }
 
+/** "Today", "Yesterday", or the date, for grouping notes by day. */
+function dayLabel(iso: string) {
+  const day = new Date(iso)
+  const today = new Date()
+  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((start(today) - start(day)) / 86_400_000)
+  if (days === 0) return "Today"
+  if (days === 1) return "Yesterday"
+  if (days < 7) return day.toLocaleDateString("en-US", { weekday: "long" })
+  return day.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
+}
+
 /* ---------------------------------------------------------------- writing a note */
 
 interface ComposerProps {
@@ -44,12 +56,17 @@ interface ComposerProps {
   /** Lets the writer pick the project (on the all-projects Notes page). */
   projectPicker?: { projects: Project[]; value: string; onChange: (id: string) => void }
   composerRef?: React.Ref<HTMLTextAreaElement>
+  compact?: boolean
 }
 
-export function NoteComposer({ members, me, onMe, onPost, placeholder, projectPicker, composerRef }: ComposerProps) {
+const SECRET = /\b(password|passwd|pwd|pin|api[_ -]?key|secret|token)\b\s*[:=]/i
+
+export function NoteComposer({ members, me, onMe, onPost, placeholder, projectPicker, composerRef, compact }: ComposerProps) {
   const [body, setBody] = React.useState("")
-  const looksSecret = /\b(password|passwd|pwd|api[_ -]?key|secret|token)\b\s*[:=]/i.test(body)
+  const author = members.find((m) => m.id === me)
+  const looksSecret = SECRET.test(body)
   const canPost = body.trim().length > 0 && !!me && (!projectPicker || !!projectPicker.value)
+  const active = body.length > 0
 
   const post = () => {
     if (!canPost) return
@@ -58,76 +75,88 @@ export function NoteComposer({ members, me, onMe, onPost, placeholder, projectPi
   }
 
   return (
-    <div className="rounded-2xl border border-[#242723]/12 bg-white/80 p-3 focus-within:border-[#EE8B46] focus-within:ring-2 focus-within:ring-[#EE8B46]/25">
-      <textarea
-        ref={composerRef}
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={(e) => {
-          // ⌘↩ posts, as in Mail and Messages
-          if (e.key === "Enter" && e.metaKey) {
-            e.preventDefault()
-            post()
-          }
-        }}
-        rows={2}
-        placeholder={placeholder}
-        className="block w-full resize-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-[#8A8D84] [field-sizing:content] min-h-[2.75rem]"
-      />
+    <div
+      className={[
+        "rounded-[10px] bg-control shadow-control transition-shadow focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_45%,transparent)]",
+        compact ? "p-2" : "p-2.5",
+      ].join(" ")}
+    >
+      <div className="flex items-start gap-2.5">
+        <span className="pt-px">
+          <Avatar member={author} size={compact ? 20 : 24} />
+        </span>
+        <textarea
+          ref={composerRef}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onKeyDown={(e) => {
+            // ⌘↩ adds the note, as in Mail and Messages
+            if (e.key === "Enter" && e.metaKey) {
+              e.preventDefault()
+              post()
+            }
+            if (e.key === "Escape" && body) {
+              e.stopPropagation()
+              setBody("")
+            }
+          }}
+          rows={1}
+          aria-label="New note"
+          placeholder={placeholder}
+          className="block min-h-6 w-full resize-none bg-transparent py-[3px] text-[13px] leading-[1.45] text-label outline-none [field-sizing:content]"
+        />
+      </div>
       {looksSecret ? (
-        <p className="mt-1 text-xs font-semibold" style={{ color: DANGER }}>
-          This looks like a password or key. Keep those in the project's credentials note, not here.
+        <p role="alert" className="mt-1.5 flex gap-1.5 pl-[34px] text-xs text-danger">
+          <Glyph name="key" className="mt-px size-3.5" />
+          This looks like a password. Keep passwords in the project's credentials note, not in notes.
         </p>
       ) : null}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-xs text-[#6B6F66]">
-          As
-          <select
-            value={me}
-            onChange={(e) => onMe(e.target.value)}
-            className="h-7 rounded-lg border border-[#242723]/15 bg-white px-1.5 text-xs font-semibold text-[#242723] outline-none focus:border-[#EE8B46]"
-          >
-            <option value="" disabled>
-              Who are you?
-            </option>
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {projectPicker ? (
-          <label className="flex items-center gap-1.5 text-xs text-[#6B6F66]">
-            on
-            <select
-              value={projectPicker.value}
-              onChange={(e) => projectPicker.onChange(e.target.value)}
-              className="h-7 max-w-44 rounded-lg border border-[#242723]/15 bg-white px-1.5 text-xs font-semibold text-[#242723] outline-none focus:border-[#EE8B46]"
-            >
-              <option value="" disabled>
-                Choose a project
-              </option>
-              {projectPicker.projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
+      {active || !me || projectPicker ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 pl-[34px]">
+          {!me ? (
+            <label className="flex items-center gap-1.5 text-xs text-label-2">
+              Writing as
+              <PopUp value={me} onChange={(e) => onMe(e.target.value)} className="w-32">
+                <option value="" disabled>
+                  Choose…
                 </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        <span className="ml-auto hidden text-[11px] text-[#9D9F96] sm:inline">⌘↩</span>
-        <button type="button" onClick={post} disabled={!canPost} className={`${primaryButton} h-8 rounded-xl px-3`}>
-          Add note
-        </button>
-      </div>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </PopUp>
+            </label>
+          ) : null}
+          {projectPicker ? (
+            <label className="flex items-center gap-1.5 text-xs text-label-2">
+              Project
+              <PopUp value={projectPicker.value} onChange={(e) => projectPicker.onChange(e.target.value)} className="w-48">
+                <option value="" disabled>
+                  Choose a project
+                </option>
+                {projectPicker.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </PopUp>
+            </label>
+          ) : null}
+          <span className="ml-auto text-[11px] text-label-3">⌘↩</span>
+          <PushButton variant="primary" size="small" onClick={post} disabled={!canPost}>
+            Add Note
+          </PushButton>
+        </div>
+      ) : null}
     </div>
   )
 }
 
 /* ---------------------------------------------------------------- one note */
 
-interface NoteItemProps {
+interface NoteRowProps {
   note: Note
   members: Member[]
   me: string
@@ -139,22 +168,21 @@ interface NoteItemProps {
   onDelete: (id: string) => void
 }
 
-export function NoteItem({ note, members, me, project, task, showTicket, onOpenTicket, onDelete }: NoteItemProps) {
+export function NoteRow({ note, members, me, project, task, showTicket, onOpenTicket, onDelete }: NoteRowProps) {
   const author = members.find((m) => m.id === note.authorId)
-  const [confirm, setConfirm] = React.useState(false)
   const written = new Date(note.createdAt)
   return (
-    <article className="group flex gap-3 rounded-2xl border border-[#242723]/[0.08] bg-white/70 p-3.5">
-      <Avatar member={author} size={28} />
+    <article className="group relative flex gap-2.5 py-3">
+      <Avatar member={author} size={24} />
       <div className="min-w-0 flex-1">
-        <header className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
-          <span className="text-sm font-bold">{author?.name ?? "Someone"}</span>
-          <time dateTime={note.createdAt} title={written.toLocaleString()} className="text-[#6B6F66]">
+        <header className="flex flex-wrap items-baseline gap-x-2 text-xs text-label-2">
+          <span className="text-[13px] font-semibold text-label">{author?.name ?? "Someone"}</span>
+          <time dateTime={note.createdAt} title={written.toLocaleString()}>
             {timeAgo(note.createdAt)}
           </time>
           {project ? (
-            <span className="flex items-center gap-1.5 text-[#6B6F66]">
-              <Dot color={project.color} />
+            <span className="flex items-center gap-1">
+              <ProjectBadge project={project} size={12} />
               {project.name}
             </span>
           ) : null}
@@ -164,75 +192,78 @@ export function NoteItem({ note, members, me, project, task, showTicket, onOpenT
             <button
               type="button"
               onClick={() => onOpenTicket(task)}
-              className="mt-1 max-w-full truncate rounded-md bg-[#EFEBE1] px-1.5 py-0.5 text-left text-xs font-semibold hover:bg-[#E7E1D3] focus-visible:outline-2 focus-visible:outline-[#EE8B46]"
+              title="Show this task"
+              className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-[5px] bg-fill-2 px-1.5 py-[2px] text-left text-xs text-label hover:bg-fill-3"
             >
-              <span className="font-mono font-normal text-[#6B6F66]">{task.key}</span> {task.title}
+              <span className="font-mono text-[11px] text-label-2">{task.key}</span>
+              <span className="truncate">{task.title || "Untitled task"}</span>
             </button>
           ) : (
-            <span className="mt-1 inline-block max-w-full truncate rounded-md bg-[#EFEBE1]/60 px-1.5 py-0.5 text-xs text-[#6B6F66]">
-              <span className="font-mono">{note.taskKey}</span> {note.taskTitle} (deleted)
+            <span className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-[5px] bg-fill px-1.5 py-[2px] text-xs text-label-3">
+              <span className="font-mono text-[11px]">{note.taskKey}</span>
+              <span className="truncate line-through">{note.taskTitle}</span>
+              deleted
             </span>
           )
         ) : null}
-        <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap select-text">{note.body}</p>
+        <p data-selectable className="mt-1 text-[13px] leading-[1.5] whitespace-pre-wrap">
+          {note.body}
+        </p>
       </div>
       {note.authorId === me ? (
         <button
           type="button"
-          onClick={() => (confirm ? onDelete(note.id) : setConfirm(true))}
-          onBlur={() => setConfirm(false)}
+          onClick={() => onDelete(note.id)}
           aria-label="Delete note"
-          className={[
-            "h-7 shrink-0 self-start rounded-lg px-2 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-[#EE8B46]",
-            confirm
-              ? "bg-[#B23A26] text-white"
-              : "text-[#B23A26] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[#B23A26]/[0.08]",
-          ].join(" ")}
+          title="Delete note (⌘Z to undo)"
+          className="flex size-6 shrink-0 items-center justify-center self-start rounded-md text-label-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-fill-2 hover:text-danger focus-visible:opacity-100"
         >
-          {confirm ? "Delete?" : "Delete"}
+          <Glyph name="trash" className="size-[15px]" />
         </button>
       ) : null}
     </article>
   )
 }
 
-/* ---------------------------------------------------------------- notes inside the task panel */
+/* ---------------------------------------------------------------- notes inside the inspector */
 
 interface TaskNotesProps {
-  task: Task
   notes: Note[]
   members: Member[]
   me: string
   onMe: (id: string) => void
   onAdd: (body: string) => void
   onDelete: (id: string) => void
-  isNew: boolean
+  composerRef?: React.Ref<HTMLTextAreaElement>
 }
 
-export function TaskNotes({ notes, members, me, onMe, onAdd, onDelete, isNew }: TaskNotesProps) {
+export function TaskNotes({ notes, members, me, onMe, onAdd, onDelete, composerRef }: TaskNotesProps) {
   return (
-    <section aria-labelledby="task-notes-title" className="flex flex-col gap-3 border-t border-[#242723]/10 pt-5">
-      <h3 id="task-notes-title" className="flex items-center gap-2">
-        <NoteIcon className="size-4 text-[#6B6F66]" />
-        <Eyebrow>Notes{notes.length ? ` · ${notes.length}` : ""}</Eyebrow>
+    <section aria-labelledby="task-notes-title" className="flex flex-col">
+      <h3 id="task-notes-title" className="mb-1 flex items-baseline gap-1.5 px-1 text-[13px] font-semibold">
+        Notes
+        {notes.length ? <span className="font-normal text-label-3 tabular-nums">{notes.length}</span> : null}
       </h3>
-      {isNew ? (
-        <p className="text-sm text-[#6B6F66]">Add the task first, then notes can be added to it.</p>
-      ) : (
-        <>
+      {notes.length ? (
+        <div className="divide-y divide-sep px-1">
           {notes.map((n) => (
-            <NoteItem key={n.id} note={n} members={members} me={me} onDelete={onDelete} />
+            <NoteRow key={n.id} note={n} members={members} me={me} onDelete={onDelete} />
           ))}
-          <NoteComposer
-            members={members}
-            me={me}
-            onMe={onMe}
-            onPost={onAdd}
-            placeholder={notes.length ? "Add another note" : "Something to remember about this task"}
-          />
-          <p className="text-xs text-[#6B6F66]">Notes are saved straight away and also appear on the project's Notes page.</p>
-        </>
+        </div>
+      ) : (
+        <p className="px-1 pb-2 text-xs text-label-2">Anything worth remembering about this task. Notes also appear on the project's Notes page.</p>
       )}
+      <div className="mt-1">
+        <NoteComposer
+          compact
+          composerRef={composerRef}
+          members={members}
+          me={me}
+          onMe={onMe}
+          onPost={onAdd}
+          placeholder="Add a note"
+        />
+      </div>
     </section>
   )
 }
@@ -255,7 +286,7 @@ interface NotesViewProps {
   onOpenCredentials: () => void
   onEditCredentials: () => void
   composerRef: React.Ref<HTMLTextAreaElement>
-  emptyLabel: string
+  searching: boolean
 }
 
 export function NotesView({
@@ -273,7 +304,7 @@ export function NotesView({
   onOpenCredentials,
   onEditCredentials,
   composerRef,
-  emptyLabel,
+  searching,
 }: NotesViewProps) {
   const project = projects.find((p) => p.id === projectId)
   const [target, setTarget] = React.useState("")
@@ -282,16 +313,19 @@ export function NotesView({
     .filter((n) => filter === "all" || (filter === "tickets" ? !!n.taskId : !n.taskId))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
+  const days: { label: string; notes: Note[] }[] = []
+  for (const n of shown) {
+    const label = dayLabel(n.createdAt)
+    const last = days[days.length - 1]
+    if (last && last.label === label) last.notes.push(n)
+    else days.push({ label, notes: [n] })
+  }
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4">
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-[680px] flex-col gap-5 px-6 pt-5 pb-12">
         {project ? (
-          <CredentialsCard
-            project={project}
-            credentials={credentials}
-            onOpen={onOpenCredentials}
-            onEdit={onEditCredentials}
-          />
+          <CredentialsRow project={project} credentials={credentials} onOpen={onOpenCredentials} onEdit={onEditCredentials} />
         ) : null}
 
         <NoteComposer
@@ -304,41 +338,54 @@ export function NotesView({
           projectPicker={project ? undefined : { projects, value: target, onChange: setTarget }}
         />
 
-        <div className="flex items-center gap-1 self-start rounded-xl bg-[#242723]/[0.05] p-0.5 text-xs font-semibold">
-          {(
-            [
-              ["all", "All notes"],
-              ["tickets", "On tickets"],
-              ["project", "On the project"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={filter === id}
-              onClick={() => setFilter(id)}
-              className={`h-7 rounded-[10px] px-3 ${filter === id ? "bg-white shadow-[0_1px_2px_rgba(36,39,35,0.12)]" : "text-[#6B6F66] hover:text-[#242723]"}`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex items-center justify-between gap-3">
+          <Segmented
+            label="Show"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "all", label: "All" },
+              { value: "tickets", label: "On tasks" },
+              { value: "project", label: "On the project" },
+            ]}
+          />
+          <span className="text-xs text-label-2 tabular-nums">
+            {shown.length} {shown.length === 1 ? "note" : "notes"}
+          </span>
         </div>
 
         {shown.length === 0 ? (
-          <p className="py-10 text-center text-sm text-[#6B6F66]">{emptyLabel}</p>
+          <div className="flex flex-col items-center gap-2 py-16 text-center">
+            <Glyph name="note" className="size-8 text-label-3" />
+            <p className="text-[13px] font-semibold">{searching ? "No notes match your search" : "No notes yet"}</p>
+            <p className="max-w-xs text-xs text-label-2">
+              {searching
+                ? "Try fewer words, or search a different project."
+                : "Decisions, client preferences, gotchas: write them here so the whole team remembers."}
+            </p>
+          </div>
         ) : (
-          shown.map((n) => (
-            <NoteItem
-              key={n.id}
-              note={n}
-              members={members}
-              me={me}
-              project={project ? undefined : projects.find((p) => p.id === n.projectId)}
-              task={tasks.find((t) => t.id === n.taskId)}
-              showTicket
-              onOpenTicket={onOpenTicket}
-              onDelete={onDelete}
-            />
+          days.map((day) => (
+            <section key={day.label} aria-label={day.label}>
+              <h3 className="sticky top-0 z-10 -mx-2 bg-window/90 px-2 py-1 text-xs font-semibold text-label-2 backdrop-blur-md">
+                {day.label}
+              </h3>
+              <div className="divide-y divide-sep">
+                {day.notes.map((n) => (
+                  <NoteRow
+                    key={n.id}
+                    note={n}
+                    members={members}
+                    me={me}
+                    project={project ? undefined : projects.find((p) => p.id === n.projectId)}
+                    task={tasks.find((t) => t.id === n.taskId)}
+                    showTicket
+                    onOpenTicket={onOpenTicket}
+                    onDelete={onDelete}
+                  />
+                ))}
+              </div>
+            </section>
           ))
         )}
       </div>
@@ -348,45 +395,39 @@ export function NotesView({
 
 /* ---------------------------------------------------------------- credentials */
 
-interface CredentialsCardProps {
+interface CredentialsRowProps {
   project: Project
   credentials?: CredentialsLink
   onOpen: () => void
   onEdit: () => void
 }
 
-/** The project's credentials: a pointer to a shared note in Apple Notes. */
-export function CredentialsCard({ project, credentials, onOpen, onEdit }: CredentialsCardProps) {
+/** The project's credentials: a pointer to a shared, locked note in Apple Notes. */
+export function CredentialsRow({ project, credentials, onOpen, onEdit }: CredentialsRowProps) {
   return (
-    <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#242723]/10 bg-[#EFEBE1]/70 p-3.5">
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#242723] text-[#F5F4EE]">
-        <KeyIcon className="size-[18px]" />
+    <section aria-label="Credentials" className="flex items-center gap-3 rounded-[10px] bg-control p-3 shadow-control">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-b from-[#f4a35f] to-[#e57d34] text-white shadow-[inset_0_0.5px_0_rgba(255,255,255,0.4)]">
+        <Glyph name="key" className="size-[18px]" />
       </span>
       <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-bold">Credentials</h3>
-        <p className="truncate text-xs text-[#6B6F66]">
-          {credentials ? (
-            <>
-              In Apple Notes: <span className="font-semibold text-[#242723]">{credentials.noteTitle}</span>
-            </>
-          ) : (
-            `Link ${project.name}'s shared Apple Note of logins and keys`
-          )}
+        <h3 className="text-[13px] font-semibold">Credentials</h3>
+        <p className="truncate text-xs text-label-2">
+          {credentials ? `“${credentials.noteTitle}” in Apple Notes` : `Link the shared note that holds ${project.name}'s logins`}
         </p>
       </div>
       {credentials ? (
         <>
-          <button type="button" onClick={onEdit} className={secondaryButton}>
-            Edit link
-          </button>
-          <button type="button" onClick={onOpen} className={primaryButton}>
+          <PushButton variant="plain" size="small" onClick={onEdit}>
+            Edit Link…
+          </PushButton>
+          <PushButton size="small" onClick={onOpen} title="⇧⌘K">
             Open in Notes
-          </button>
+          </PushButton>
         </>
       ) : (
-        <button type="button" onClick={onEdit} className={primaryButton}>
-          Link a note
-        </button>
+        <PushButton size="small" onClick={onEdit}>
+          Link Note…
+        </PushButton>
       )}
     </section>
   )

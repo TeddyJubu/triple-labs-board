@@ -8,6 +8,7 @@ export type Command =
   | { type: "redo" }
   | { type: "reset" }
   | { type: "toggle-sidebar" }
+  | { type: "toggle-inspector" }
   | { type: "project"; id: string }
   | { type: "view"; view: View }
   | { type: "new-note" }
@@ -15,6 +16,17 @@ export type Command =
   | { type: "link-credentials" }
 
 export type View = "board" | "list" | "notes"
+
+/** One item of a native menu (a context menu, or a toolbar pop-up). */
+export type MenuItem =
+  | { type: "separator" }
+  | { id?: string; label: string; checked?: boolean; enabled?: boolean; accelerator?: string; submenu?: MenuItem[] }
+
+/** A Mac alert: a short message and the detail under it. */
+export interface Alert {
+  message: string
+  detail?: string
+}
 
 /** What the Mac shell offers the page (see electron/preload.cjs). */
 export interface Bridge {
@@ -28,6 +40,10 @@ export interface Bridge {
   setCurrentProject?: (projectId: string | null) => void
   setOverdue: (count: number) => void
   onCommand: (handler: (command: Command) => void) => () => void
+  /** Shows a native menu at the pointer and resolves with the chosen item's id, or null. */
+  popupMenu?: (items: MenuItem[], at?: { x: number; y: number }) => Promise<string | null>
+  /** A native alert sheet on the window. */
+  alert?: (alert: Alert) => Promise<void>
 }
 
 declare global {

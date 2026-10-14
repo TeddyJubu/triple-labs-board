@@ -1,21 +1,114 @@
 @import "tailwindcss";
 @source "./";
 
+/* The paper tickets keep their printed serif; everything else is the Mac's own type. */
 @font-face { font-family: "Crimson Pro"; font-weight: 500 700; font-display: block; src: url("fonts/crimson-pro.woff2") format("woff2"); }
-@font-face { font-family: "Manrope"; font-weight: 200 800; font-display: block; src: url("fonts/manrope.woff2") format("woff2"); }
-@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: block; src: url("fonts/ibm-plex-mono.woff2") format("woff2"); }
 
-@theme {
-  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+/*
+ * Colours follow the Mac's semantic roles (label, secondary label, separator, fill…)
+ * so every view reads the same way, in light and dark appearance.
+ */
+:root {
+  color-scheme: light dark;
+  --window: #f5f4ee;
+  --sidebar: rgba(240, 238, 230, 0.62);
+  --inspector: #faf9f5;
+  --control: #ffffff;
+  --label: #242723;
+  --label-2: rgba(36, 39, 35, 0.66);
+  --label-3: rgba(36, 39, 35, 0.42);
+  --sep: rgba(36, 39, 35, 0.11);
+  --fill: rgba(36, 39, 35, 0.045);
+  --fill-2: rgba(36, 39, 35, 0.08);
+  --fill-3: rgba(36, 39, 35, 0.13);
+  --accent: #ee8b46;
+  --accent-ink: #a14b12; /* accent used as text: legible on the window colour */
+  --on-accent: #241a12;
+  --danger: #c2331f;
+  --shadow: 0 0 0 0.5px rgba(36, 39, 35, 0.14), 0 1px 2px rgba(36, 39, 35, 0.08);
+  --popover-shadow: 0 0 0 0.5px rgba(36, 39, 35, 0.16), 0 18px 48px rgba(36, 39, 35, 0.22);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --window: #1e1f1c;
+    --sidebar: rgba(32, 33, 30, 0.5);
+    --inspector: #242522;
+    --control: #2d2e2a;
+    --label: #ecebe4;
+    --label-2: rgba(236, 235, 228, 0.64);
+    --label-3: rgba(236, 235, 228, 0.38);
+    --sep: rgba(255, 255, 255, 0.1);
+    --fill: rgba(255, 255, 255, 0.05);
+    --fill-2: rgba(255, 255, 255, 0.085);
+    --fill-3: rgba(255, 255, 255, 0.13);
+    --accent: #f0945a;
+    --accent-ink: #f6a874;
+    --on-accent: #241a12;
+    --danger: #ff6a55;
+    --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.3);
+    --popover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+}
+
+@theme inline {
+  --font-sans: system-ui, -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --color-window: var(--window);
+  --color-sidebar: var(--sidebar);
+  --color-inspector: var(--inspector);
+  --color-control: var(--control);
+  --color-label: var(--label);
+  --color-label-2: var(--label-2);
+  --color-label-3: var(--label-3);
+  --color-sep: var(--sep);
+  --color-fill: var(--fill);
+  --color-fill-2: var(--fill-2);
+  --color-fill-3: var(--fill-3);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-on-accent: var(--on-accent);
+  --color-danger: var(--danger);
+  --shadow-control: var(--shadow);
+  --shadow-popover: var(--popover-shadow);
+  --ease-mac: cubic-bezier(0.25, 0.9, 0.3, 1);
 }
 
 @layer base {
   html, body, #root { height: 100%; }
-  body { margin: 0; background: transparent; overflow: hidden; -webkit-font-smoothing: antialiased; cursor: default; }
+  body {
+    margin: 0;
+    background: transparent;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.38;
+    color: var(--label);
+    -webkit-font-smoothing: antialiased;
+    cursor: default;
+    user-select: none;
+  }
   /* fields stay selectable and typeable even though the app chrome is not */
-  input, textarea { user-select: text; }
+  input, textarea, [data-selectable] { user-select: text; }
+  button { cursor: default; }
+  ::placeholder { color: var(--label-3); }
+  ::selection { background: color-mix(in srgb, var(--accent) 38%, transparent); }
+  /* the Mac focus ring: a soft halo in the accent colour */
+  :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+  :focus:not(:focus-visible) { outline: none; }
+  input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.55; }
 }
 
-/* if "Show scroll bars: Always" is on, keep them slim and warm */
-* { scrollbar-width: thin; scrollbar-color: rgba(36, 39, 35, 0.22) transparent; }
+@keyframes sheet { from { transform: translateY(-12px); opacity: 0; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes inspector { from { transform: translateX(14px); opacity: 0; } }
+
+@utility drag { -webkit-app-region: drag; }
+@utility no-drag { -webkit-app-region: no-drag; }
+
+/* scroll bars, when "Show scroll bars: Always" is on, stay slim */
+* { scrollbar-width: thin; scrollbar-color: var(--fill-3) transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}

@@ -53,7 +53,7 @@ function createWindow() {
     height: saved.height ?? 900,
     x: saved.x,
     y: saved.y,
-    minWidth: 900,
+    minWidth: 960,
     minHeight: 600,
     show: false,
     titleBarStyle: "hiddenInset",
@@ -156,6 +156,7 @@ function buildMenu() {
         ...projectItems,
         { type: "separator" },
         { label: "Toggle Sidebar", accelerator: "Ctrl+CmdOrCtrl+S", click: () => send({ type: "toggle-sidebar" }) },
+        { label: "Toggle Inspector", accelerator: "Alt+CmdOrCtrl+I", click: () => send({ type: "toggle-inspector" }) },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
@@ -266,6 +267,55 @@ ipcMain.handle("credentials:open", async (_event, credentials) => {
   return result
 })
 
+/* ------------------------------------------------------------ native menus and alerts */
+
+// the page describes a menu as plain data; the chosen item's id comes back
+function toTemplate(items, choose) {
+  if (!Array.isArray(items)) return []
+  return items.slice(0, 60).map((item) => {
+    if (!item || item.type === "separator") return { type: "separator" }
+    const entry = { label: String(item.label ?? ""), enabled: item.enabled !== false }
+    if (typeof item.accelerator === "string") {
+      entry.accelerator = item.accelerator
+      entry.registerAccelerator = false // shown only; the app's own shortcuts do the work
+    }
+    if (Array.isArray(item.submenu)) entry.submenu = toTemplate(item.submenu, choose)
+    else {
+      if (typeof item.checked === "boolean") {
+        entry.type = "checkbox"
+        entry.checked = item.checked
+      }
+      entry.click = () => choose(typeof item.id === "string" ? item.id : null)
+    }
+    return entry
+  })
+}
+
+ipcMain.handle("menu:popup", (event, items, at) =>
+  new Promise((resolve) => {
+    let settled = false
+    const choose = (id) => {
+      if (!settled) resolve(id)
+      settled = true
+    }
+    const menu = Menu.buildFromTemplate(toTemplate(items, choose))
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const options = { window: owner, callback: () => setTimeout(() => choose(null), 60) }
+    if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) Object.assign(options, { x: Math.round(at.x), y: Math.round(at.y) })
+    menu.popup(options)
+  })
+)
+
+ipcMain.handle("alert", async (event, alert) => {
+  const owner = BrowserWindow.fromWebContents(event.sender)
+  await dialog.showMessageBox(owner, {
+    type: "warning",
+    message: String(alert?.message ?? ""),
+    detail: alert?.detail ? String(alert.detail) : undefined,
+    buttons: ["OK"],
+  })
+})
+
 ipcMain.on("board:overdue", (_event, count) => {
   if (app.dock) app.dock.setBadge(Number(count) > 0 ? String(count) : "")
 })
@@ -279,8 +329,8 @@ app.on("second-instance", () => {
 })
 
 app.whenReady().then(() => {
-  // the board is designed as light paper on a light desk
-  nativeTheme.themeSource = "light"
+  // follows the Mac: light or dark appearance
+  nativeTheme.themeSource = "system"
   app.setAboutPanelOptions({
     applicationName: APP_NAME,
     applicationVersion: app.getVersion(),

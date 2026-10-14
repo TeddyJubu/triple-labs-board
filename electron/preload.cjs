@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld("studio", {
   setOverdue: (count) => ipcRenderer.send("board:overdue", count),
   setCurrentProject: (projectId) => ipcRenderer.send("board:current-project", projectId),
   openCredentials: (credentials) => ipcRenderer.invoke("credentials:open", credentials),
+  popupMenu: (items, at) => ipcRenderer.invoke("menu:popup", items, at),
+  alert: (alert) => ipcRenderer.invoke("alert", alert),
   onCommand: (handler) => {
     const listener = (_event, command) => handler(command)
     ipcRenderer.on("command", listener)
