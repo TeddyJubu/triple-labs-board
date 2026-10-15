@@ -6,6 +6,7 @@
 
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell } = require("electron")
 const { execFile } = require("node:child_process")
+const { setupAgent } = require("./agent.cjs")
 const fs = require("node:fs")
 const path = require("node:path")
 
@@ -125,6 +126,8 @@ function buildMenu() {
       submenu: [
         { role: "about", label: `About ${APP_NAME}` },
         { type: "separator" },
+        { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => send({ type: "settings" }) },
+        { type: "separator" },
         { role: "services" },
         { type: "separator" },
         { role: "hide", label: `Hide ${APP_NAME}` },
@@ -166,6 +169,7 @@ function buildMenu() {
         { label: "as Board", accelerator: "Alt+CmdOrCtrl+1", click: () => send({ type: "view", view: "board" }) },
         { label: "as List", accelerator: "Alt+CmdOrCtrl+2", click: () => send({ type: "view", view: "list" }) },
         { label: "Notes", accelerator: "Alt+CmdOrCtrl+3", click: () => send({ type: "view", view: "notes" }) },
+        { label: "Agent", accelerator: "Alt+CmdOrCtrl+4", click: () => send({ type: "view", view: "agent" }) },
         { type: "separator" },
         ...projectItems,
         { type: "separator" },
@@ -342,6 +346,8 @@ ipcMain.handle("alert", async (event, alert) => {
 ipcMain.on("board:overdue", (_event, count) => {
   if (app.dock) app.dock.setBadge(Number(count) > 0 ? String(count) : "")
 })
+
+setupAgent({ readJSON, writeJSON, settingsFile })
 
 /* ------------------------------------------------------------ app lifecycle */
 

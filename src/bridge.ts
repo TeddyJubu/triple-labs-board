@@ -14,8 +14,85 @@ export type Command =
   | { type: "new-note" }
   | { type: "credentials" }
   | { type: "link-credentials" }
+  | { type: "settings" }
 
-export type View = "board" | "list" | "notes"
+export type View = "board" | "list" | "notes" | "agent"
+
+/* ---------------------------------------------------------------- the project agent */
+
+export type SourceKind = "note" | "link" | "video" | "audio" | "pdf" | "image" | "document" | "file"
+
+/** Something the agent filed: a note, link, video, PDF… */
+export interface AgentSource {
+  id: string
+  kind: SourceKind
+  title: string
+  summary: string
+  tags: string[]
+  url?: string
+  /** A copy of the dropped file is kept, so it can be opened again. */
+  file?: string
+  sourceName?: string
+  createdAt: string
+  authorId?: string
+}
+
+export interface SuggestedTask {
+  title: string
+  description: string
+  type: "feature" | "bug" | "design" | "research" | "chore"
+  priority: "urgent" | "high" | "normal" | "low"
+}
+
+export interface AgentMessage {
+  id: string
+  role: "user" | "agent"
+  text: string
+  createdAt: string
+  authorId?: string
+  authorName?: string
+  attachments?: { name: string }[]
+  /** Sources the agent filed in answer to the message before. */
+  sources?: string[]
+  tasks?: SuggestedTask[]
+  error?: boolean
+}
+
+export interface AgentStore {
+  brief: { sections: { title: string; body: string }[]; updatedAt: string | null }
+  items: AgentSource[]
+  messages: AgentMessage[]
+}
+
+export interface AgentStatus {
+  hasKey: boolean
+  keyHint: string
+  model: string
+  models: { id: string; name: string; note: string }[]
+  transcription: boolean
+  youtube: boolean
+  encrypted: boolean
+}
+
+export interface AgentBridge {
+  status: () => Promise<AgentStatus>
+  setKey: (key: string) => Promise<{ ok: boolean; error?: string }>
+  setModel: (id: string) => Promise<void>
+  load: (projectId: string) => Promise<AgentStore | null>
+  send: (request: {
+    project: { id: string; name: string; client: string }
+    text: string
+    files: string[]
+    authorId: string
+    authorName: string
+  }) => Promise<{ ok: boolean; error?: string; store?: AgentStore }>
+  pickFiles: () => Promise<string[]>
+  openSource: (projectId: string, itemId: string) => Promise<void>
+  deleteSource: (projectId: string, itemId: string) => Promise<AgentStore | null>
+  clearChat: (projectId: string) => Promise<AgentStore | null>
+  onProgress: (handler: (update: { projectId: string; status: string }) => void) => () => void
+  pathForFile: (file: File) => string
+}
 
 /** One item of a native menu (a context menu, or a toolbar pop-up). */
 export type MenuItem =
@@ -44,6 +121,8 @@ export interface Bridge {
   popupMenu?: (items: MenuItem[], at?: { x: number; y: number }) => Promise<string | null>
   /** A native alert sheet on the window. */
   alert?: (alert: Alert) => Promise<void>
+  /** The project agent; only in the Mac app. */
+  agent?: AgentBridge
 }
 
 declare global {

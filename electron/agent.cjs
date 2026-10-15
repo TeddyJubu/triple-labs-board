@@ -1,0 +1,613 @@
+// The project agent: anything you give it (a note, links, YouTube videos, PDFs, images,
+// documents, recordings) is read, transcribed if it talks, filed as a source, and folded
+// into the project's brief by Claude. It also answers questions about what it has filed.
+//
+// Everything runs here in the main process; the page only sends requests and shows results.
+//
+// On disk, in the app's data folder:
+//   anthropic-key.bin                  the API key, encrypted with the Mac's Keychain (safeStorage)
+//   context/<project>.json             brief, sources and conversation
+//   context/<project>/<source>/<file>  a copy of every file you dropped in
+
+const { app, ipcMain, safeStorage, dialog, shell, net, BrowserWindow } = require("electron")
+const { execFile } = require("node:child_process")
+const fs = require("node:fs")
+const os = require("node:os")
+const path = require("node:path")
+const crypto = require("node:crypto")
+
+// a test server can stand in for Anthropic during development, never in the built app
+const API = (!app.isPackaged && process.env.TLB_ANTHROPIC_BASE) || "https://api.anthropic.com/v1"
+const MODELS = [
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", note: "faster" },
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5", note: "most thorough" },
+]
+const DEFAULT_MODEL = MODELS[0].id
+
+const LIMITS = {
+  pdfBytes: 30 * 1024 * 1024,
+  imageBytes: 4.5 * 1024 * 1024,
+  textChars: 120_000, // per source sent to Claude
+  libraryChars: 400_000, // all filed sources, when answering questions
+}
+
+const EXT = {
+  pdf: ["pdf"],
+  image: ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff"],
+  media: ["mp4", "mov", "m4v", "m4a", "mp3", "wav", "aif", "aiff", "caf", "aac", "webm", "mkv", "ogg", "opus", "flac"],
+  text: ["txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "log", "xml", "html", "htm"],
+  document: ["docx", "doc", "rtf", "rtfd", "odt", "webarchive"],
+}
+const VIDEO = new Set(["mp4", "mov", "m4v", "webm", "mkv"])
+
+function setupAgent({ readJSON, writeJSON, settingsFile }) {
+  const dataDir = () => app.getPath("userData")
+  const keyFile = () => path.join(dataDir(), "anthropic-key.bin")
+  const contextDir = () => path.join(dataDir(), "context")
+  const safeId = (id) => (typeof id === "string" && /^[a-z0-9_-]{1,64}$/i.test(id) ? id : null)
+  const storeFile = (projectId) => path.join(contextDir(), `${projectId}.json`)
+  const newId = (prefix) => `${prefix}${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`
+
+  /* ------------------------------------------------------------ settings and the key */
+
+  const settings = () => readJSON(settingsFile()) ?? {}
+  const model = () => (MODELS.some((m) => m.id === settings().agentModel) ? settings().agentModel : DEFAULT_MODEL)
+
+  function readKey() {
+    try {
+      const raw = fs.readFileSync(keyFile())
+      return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(raw) : raw.toString("utf8")
+    } catch {
+      return ""
+    }
+  }
+  function writeKey(key) {
+    if (!key) return fs.rmSync(keyFile(), { force: true })
+    // on a Mac this is always encrypted with the login Keychain; plain text only on test machines without one
+    const data = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(key) : Buffer.from(key, "utf8")
+    fs.mkdirSync(dataDir(), { recursive: true })
+    fs.writeFileSync(keyFile(), data, { mode: 0o600 })
+  }
+
+  /* ------------------------------------------------------------ tools on this Mac */
+
+  const searchPath = [
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(os.homedir(), ".local", "bin"),
+    "/usr/bin",
+    "/bin",
+  ]
+  const env = { ...process.env, PATH: [...searchPath, process.env.PATH ?? ""].join(":") }
+  const which = (name) => searchPath.map((dir) => path.join(dir, name)).find((p) => fs.existsSync(p)) ?? null
+  const transcriberPath = () =>
+    app.isPackaged
+      ? path.join(process.resourcesPath, "bin", "transcribe")
+      : path.join(__dirname, "..", "build", "bin", "transcribe")
+
+  function run(command, args, { timeout = 10 * 60_000, onLine } = {}) {
+    return new Promise((resolve, reject) => {
+      const child = execFile(command, args, { env, timeout, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+        if (error) {
+          const said = String(stderr || "").trim().split("\n").filter((l) => !l.startsWith("progress:")).pop()
+          reject(new Error(said || error.message))
+        } else resolve(String(stdout))
+      })
+      if (onLine) child.stderr?.on("data", (chunk) => String(chunk).split("\n").forEach((l) => l && onLine(l)))
+    })
+  }
+
+  async function transcribe(file, progress) {
+    const helper = transcriberPath()
+    if (!fs.existsSync(helper)) throw new Error("On-device transcription isn't available in this build.")
+    let input = file
+    let temporary = null
+    const ext = path.extname(file).slice(1).toLowerCase()
+    // formats AVFoundation can't open go through ffmpeg first, when it is installed
+    if (["webm", "mkv", "ogg", "opus", "flac"].includes(ext)) {
+      const ffmpeg = which("ffmpeg")
+      if (!ffmpeg) throw new Error(`.${ext} files need ffmpeg to transcribe (brew install ffmpeg).`)
+      temporary = path.join(os.tmpdir(), `${newId("a")}.m4a`)
+      progress("Converting the audio")
+      await run(ffmpeg, ["-y", "-loglevel", "error", "-i", file, "-vn", "-c:a", "aac", temporary])
+      input = temporary
+    }
+    try {
+      const text = await run(helper, [input, "en-US"], {
+        onLine: (line) => {
+          if (line.includes("downloading")) progress("Downloading the Mac's speech model (first time only)")
+          else if (line.includes("transcribing")) progress("Transcribing on this Mac")
+        },
+      })
+      return text.trim()
+    } finally {
+      if (temporary) fs.rmSync(temporary, { force: true })
+    }
+  }
+
+  /* ------------------------------------------------------------ reading what was sent */
+
+  const cap = (text, limit = LIMITS.textChars) =>
+    text.length > limit ? `${text.slice(0, limit)}\n\n[… cut here: the rest was too long to include]` : text
+
+  function htmlToText(html) {
+    const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "").trim()
+    const description =
+      html.match(/<meta[^>]+(?:name|property)=["'](?:og:)?description["'][^>]+content=["']([^"']*)["']/i)?.[1] ?? ""
+    const body = html
+      .replace(/<(script|style|noscript|svg|nav|footer|header|form|iframe)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section|article)>/gi, "\n")
+      .replace(/<li[^>]*>/gi, "• ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n\s*\n\s*/g, "\n\n")
+      .trim()
+    return { title: decode(title), text: [description && `Description: ${decode(description)}`, body].filter(Boolean).join("\n\n") }
+  }
+  const decode = (s) => s.replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+
+  function vttToText(vtt) {
+    const lines = []
+    for (const raw of vtt.split("\n")) {
+      const line = raw.replace(/<[^>]+>/g, "").trim()
+      if (!line || line === "WEBVTT" || /-->/.test(line) || /^(Kind|Language|NOTE)\b/.test(line) || /^\d+$/.test(line)) continue
+      if (lines[lines.length - 1] !== line) lines.push(line) // automatic captions repeat each line
+    }
+    return lines.join(" ").replace(/\s+/g, " ").trim()
+  }
+
+  async function imageBlock(file) {
+    const ext = path.extname(file).slice(1).toLowerCase()
+    let source = file
+    let temporary = null
+    const size = fs.statSync(file).size
+    // HEIC, TIFF and big photos become a JPEG the API accepts, using the Mac's own sips
+    if (!["png", "jpg", "jpeg", "gif", "webp"].includes(ext) || size > LIMITS.imageBytes) {
+      temporary = path.join(os.tmpdir(), `${newId("i")}.jpg`)
+      await run("/usr/bin/sips", ["-s", "format", "jpeg", "-Z", "2200", file, "--out", temporary])
+      source = temporary
+    }
+    const data = fs.readFileSync(source)
+    if (temporary) fs.rmSync(temporary, { force: true })
+    const type = source === file ? { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp" }[ext] : "image/jpeg"
+    return { type: "image", source: { type: "base64", media_type: type, data: data.toString("base64") } }
+  }
+
+  /** Reads one dropped file into something Claude can take in. */
+  async function readFile(file, progress) {
+    const name = path.basename(file)
+    const ext = path.extname(file).slice(1).toLowerCase()
+    const size = fs.statSync(file).size
+    if (EXT.pdf.includes(ext)) {
+      if (size > LIMITS.pdfBytes) return { kind: "pdf", name, note: "This PDF is over 30 MB, so only its name was filed." }
+      progress(`Reading ${name}`)
+      return {
+        kind: "pdf",
+        name,
+        block: { type: "document", source: { type: "base64", media_type: "application/pdf", data: fs.readFileSync(file).toString("base64") } },
+      }
+    }
+    if (EXT.image.includes(ext)) {
+      progress(`Looking at ${name}`)
+      return { kind: "image", name, block: await imageBlock(file) }
+    }
+    if (EXT.media.includes(ext)) {
+      progress(`Transcribing ${name}`)
+      const transcript = await transcribe(file, progress)
+      return { kind: VIDEO.has(ext) ? "video" : "audio", name, text: transcript ? `Transcript:\n${transcript}` : "", note: transcript ? undefined : "No speech was found in this recording." }
+    }
+    if (EXT.text.includes(ext)) {
+      const raw = fs.readFileSync(file, "utf8")
+      return { kind: "document", name, text: ["html", "htm"].includes(ext) ? htmlToText(raw).text : raw }
+    }
+    if (EXT.document.includes(ext)) {
+      progress(`Reading ${name}`)
+      const text = await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", file], { timeout: 60_000 })
+      return { kind: "document", name, text }
+    }
+    return { kind: "file", name, note: `.${ext || "?"} files can't be read yet, so only the name was filed.` }
+  }
+
+  const YOUTUBE = /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?|shorts\/|live\/)|youtu\.be\/)/i
+
+  async function readYouTube(url, progress) {
+    const ytdlp = which("yt-dlp")
+    if (!ytdlp) {
+      const page = await readWebPage(url, progress)
+      return { ...page, kind: "video", note: "Install yt-dlp (brew install yt-dlp) so YouTube videos can be transcribed." }
+    }
+    progress("Looking up the video")
+    const info = JSON.parse(await run(ytdlp, ["-J", "--skip-download", "--no-playlist", url], { timeout: 90_000 }))
+    const header = [
+      `Video: ${info.title}`,
+      info.channel ? `Channel: ${info.channel}` : "",
+      info.duration ? `Length: ${Math.round(info.duration / 60)} min` : "",
+      info.description ? `Description:\n${info.description}` : "",
+    ].filter(Boolean).join("\n")
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "yt-"))
+    try {
+      // the video's own captions, when it has them, are fastest
+      progress("Fetching the captions")
+      await run(ytdlp, ["--skip-download", "--no-playlist", "--write-subs", "--write-auto-subs", "--sub-langs", "en,en-US,en-GB,en-orig", "--sub-format", "vtt", "-o", path.join(folder, "v.%(ext)s"), url], { timeout: 120_000 }).catch(() => "")
+      const vtt = fs.readdirSync(folder).find((f) => f.endsWith(".vtt"))
+      let transcript = vtt ? vttToText(fs.readFileSync(path.join(folder, vtt), "utf8")) : ""
+      if (!transcript) {
+        progress("Downloading the sound to transcribe it")
+        await run(ytdlp, ["-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "-o", path.join(folder, "a.%(ext)s"), url], { timeout: 15 * 60_000 })
+        const audio = fs.readdirSync(folder).find((f) => f.startsWith("a."))
+        if (audio) transcript = await transcribe(path.join(folder, audio), progress)
+      }
+      return { kind: "video", name: info.title || url, url, text: `${header}\n\nTranscript:\n${transcript || "(no speech found)"}` }
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
+  }
+
+  async function readWebPage(url, progress) {
+    progress(`Opening ${new URL(url).hostname}`)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 25_000)
+    try {
+      const response = await net.fetch(url, {
+        signal: controller.signal,
+        headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15" },
+      })
+      if (!response.ok) return { kind: "link", name: url, url, note: `The page answered ${response.status}, so only the link was filed.` }
+      const type = response.headers.get("content-type") ?? ""
+      if (type.includes("pdf")) {
+        const data = Buffer.from(await response.arrayBuffer())
+        if (data.length > LIMITS.pdfBytes) return { kind: "pdf", name: url, url, note: "This PDF is over 30 MB, so only the link was filed." }
+        return { kind: "pdf", name: decodeURIComponent(new URL(url).pathname.split("/").pop() || url), url, block: { type: "document", source: { type: "base64", media_type: "application/pdf", data: data.toString("base64") } } }
+      }
+      if (type.startsWith("image/")) {
+        const data = Buffer.from(await response.arrayBuffer())
+        const media = type.split(";")[0]
+        if (data.length <= LIMITS.imageBytes && ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(media))
+          return { kind: "image", name: url, url, block: { type: "image", source: { type: "base64", media_type: media, data: data.toString("base64") } } }
+        return { kind: "image", name: url, url, note: "Image filed as a link." }
+      }
+      const page = htmlToText(await response.text())
+      return { kind: "link", name: page.title || url, url, text: page.text }
+    } catch (error) {
+      return { kind: "link", name: url, url, note: `Couldn't open the page (${error.name === "AbortError" ? "it took too long" : error.message}), so only the link was filed.` }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const readUrl = (url, progress) => (YOUTUBE.test(url) ? readYouTube(url, progress) : readWebPage(url, progress))
+
+  /* ------------------------------------------------------------ the store */
+
+  const emptyStore = () => ({ version: 1, brief: { sections: [], updatedAt: null }, items: [], messages: [] })
+  const loadStore = (projectId) => ({ ...emptyStore(), ...(readJSON(storeFile(projectId)) ?? {}) })
+  const saveStore = (projectId, store) => writeJSON(storeFile(projectId), store)
+  // the page gets everything except the long digests, which only the agent reads
+  const forPage = (store) => ({ ...store, items: store.items.map(({ digest, ...item }) => ({ ...item, hasDigest: !!digest })) })
+
+  /* ------------------------------------------------------------ Claude */
+
+  const ORGANIZE_TOOL = {
+    name: "organize",
+    description: "File the new material into the project's knowledge, update the brief, and reply to the person.",
+    input_schema: {
+      type: "object",
+      properties: {
+        reply: {
+          type: "string",
+          description: "Your reply in the chat, in Markdown. Short: say what you filed and the most useful points, or answer the question. No preamble.",
+        },
+        items: {
+          type: "array",
+          description: "One entry per piece of material worth keeping. Skip pure questions and chit-chat.",
+          items: {
+            type: "object",
+            properties: {
+              material: { type: "integer", description: "The material's number, or 0 for the typed message itself." },
+              title: { type: "string", description: "A clear, specific title (not the file name unless it is already descriptive)." },
+              summary: { type: "string", description: "Two or three sentences: what it is and why it matters to this project." },
+              tags: { type: "array", items: { type: "string" }, description: "Two to five short lowercase tags." },
+              digest: {
+                type: "string",
+                description: "Detailed Markdown notes that keep every fact, figure, name, date, decision and requirement, so the original never needs reopening. Leave out passwords, keys and tokens.",
+              },
+            },
+            required: ["material", "title", "summary", "tags", "digest"],
+          },
+        },
+        brief: {
+          type: "object",
+          description: "The project brief. When changed is true, sections is the complete, updated brief.",
+          properties: {
+            changed: { type: "boolean", description: "False if nothing new belongs in the brief." },
+            sections: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { title: { type: "string" }, body: { type: "string", description: "Markdown. Bullets preferred. Mention the source title in brackets after a fact when helpful, like [Kick-off call]." } },
+                required: ["title", "body"],
+              },
+            },
+          },
+          required: ["changed", "sections"],
+        },
+        suggested_tasks: {
+          type: "array",
+          description: "Concrete work the material implies that isn't already on the board. Empty if none.",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              description: { type: "string" },
+              type: { type: "string", enum: ["feature", "bug", "design", "research", "chore"] },
+              priority: { type: "string", enum: ["urgent", "high", "normal", "low"] },
+            },
+            required: ["title", "description", "type", "priority"],
+          },
+        },
+      },
+      required: ["reply", "items", "brief", "suggested_tasks"],
+    },
+  }
+
+  function systemPrompt(project) {
+    return [
+      `You are the project agent for Triple Labs, a small software studio (triplelabs.dev).`,
+      `This is the project "${project.name}"${project.client ? ` for the client ${project.client}` : ""}.`,
+      `The team drops context here: notes, links, videos, PDFs, screenshots, documents. Your job is to keep it organized so anyone can catch up in minutes.`,
+      ``,
+      `For new material: file each piece as an item with a precise title, a short summary and a thorough digest, then fold what matters into the brief.`,
+      `For questions: answer from the brief and the filed sources, and say which source the answer comes from. If you don't know, say so.`,
+      ``,
+      `The brief is the project's living one-pager. Keep it tidy and current: merge duplicates, update facts that changed (note the change), keep the newest decisions. Use these sections when they have content, in this order, and add others only when needed: Overview, Goals & scope, Requirements, Decisions, People & contacts, Timeline, Resources, Open questions.`,
+      `Return the complete brief whenever anything changes, never a partial one.`,
+      ``,
+      `Never copy passwords, API keys, tokens or other secrets into anything. If material contains them, say in your reply that they belong in the project's credentials note in Apple Notes.`,
+      `Write plainly and specifically. Today is ${new Date().toDateString()}.`,
+    ].join("\n")
+  }
+
+  function library(store) {
+    let used = 0
+    const parts = []
+    for (const item of [...store.items].reverse()) {
+      const entry = `<source id="${item.id}" title="${item.title.replace(/"/g, "'")}" kind="${item.kind}" added="${item.createdAt.slice(0, 10)}">\n${item.summary}\n${item.digest ?? ""}\n</source>`
+      if (used + entry.length > LIMITS.libraryChars) break
+      used += entry.length
+      parts.push(entry)
+    }
+    return parts.reverse().join("\n")
+  }
+
+  async function callClaude(key, project, store, message, materials) {
+    const recent = store.messages
+      .slice(-10)
+      .map((m) => `${m.role === "user" ? m.authorName || "Team" : "Agent"}: ${m.text}`)
+      .join("\n")
+    const content = [
+      {
+        type: "text",
+        text: [
+          `<brief>\n${JSON.stringify(store.brief.sections)}\n</brief>`,
+          `<sources>\n${library(store) || "(none yet)"}\n</sources>`,
+          recent ? `<conversation>\n${recent}\n</conversation>` : "",
+          `<new_message from="${message.authorName || "Team"}">\n${message.text || "(no text, just the materials below)"}\n</new_message>`,
+          materials.length ? `${materials.length} material${materials.length === 1 ? "" : "s"} follow${materials.length === 1 ? "s" : ""}, numbered from 1.` : "",
+        ].filter(Boolean).join("\n\n"),
+      },
+    ]
+    materials.forEach((m, i) => {
+      content.push({ type: "text", text: `Material ${i + 1}: ${m.kind} "${m.name}"${m.url ? ` from ${m.url}` : ""}${m.note ? `\nNote: ${m.note}` : ""}${m.text ? `\n<content>\n${cap(m.text)}\n</content>` : ""}` })
+      if (m.block) content.push(m.block)
+    })
+
+    const response = await net.fetch(`${API}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: model(),
+        max_tokens: 16000,
+        system: systemPrompt(project),
+        tools: [ORGANIZE_TOOL],
+        tool_choice: { type: "tool", name: "organize" },
+        messages: [{ role: "user", content }],
+      }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const said = body?.error?.message ?? `status ${response.status}`
+      if (response.status === 401) throw new Error("Claude refused the API key. Check it in Settings.")
+      if (response.status === 429) throw new Error("Claude is rate-limiting this key. Try again in a minute.")
+      if (response.status === 529 || response.status >= 500) throw new Error("Claude is busy right now. Try again in a moment.")
+      throw new Error(`Claude couldn't read this: ${said}`)
+    }
+    const use = body.content?.find((c) => c.type === "tool_use")
+    if (!use) throw new Error("Claude answered without organizing anything. Try again.")
+    return use.input
+  }
+
+  /* ------------------------------------------------------------ requests from the page */
+
+  ipcMain.handle("agent:status", () => {
+    const key = readKey()
+    return {
+      hasKey: !!key,
+      keyHint: key ? key.slice(-4) : "",
+      model: model(),
+      models: MODELS,
+      transcription: fs.existsSync(transcriberPath()),
+      youtube: !!which("yt-dlp"),
+      encrypted: safeStorage.isEncryptionAvailable(),
+    }
+  })
+
+  ipcMain.handle("agent:set-key", async (_event, key) => {
+    const value = typeof key === "string" ? key.trim() : ""
+    if (!value) {
+      writeKey("")
+      return { ok: true }
+    }
+    if (!/^sk-ant-[\w-]{20,}$/.test(value)) return { ok: false, error: "That doesn't look like an Anthropic API key. They start with sk-ant-." }
+    try {
+      const response = await net.fetch(`${API}/models?limit=1`, { headers: { "x-api-key": value, "anthropic-version": "2023-06-01" } })
+      if (response.status === 401) return { ok: false, error: "Anthropic didn't accept this key." }
+      if (!response.ok) return { ok: false, error: `Anthropic answered ${response.status}. The key wasn't saved.` }
+    } catch (error) {
+      return { ok: false, error: `Couldn't reach Anthropic to check the key (${error.message}).` }
+    }
+    writeKey(value)
+    return { ok: true }
+  })
+
+  ipcMain.handle("agent:set-model", (_event, id) => {
+    if (MODELS.some((m) => m.id === id)) writeJSON(settingsFile(), { ...settings(), agentModel: id })
+  })
+
+  ipcMain.handle("agent:load", (_event, projectId) => {
+    const id = safeId(projectId)
+    return id ? forPage(loadStore(id)) : null
+  })
+
+  ipcMain.handle("agent:pick-files", async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const { canceled, filePaths } = await dialog.showOpenDialog(owner, {
+      title: "Add to the project",
+      buttonLabel: "Add",
+      properties: ["openFile", "multiSelections"],
+    })
+    return canceled ? [] : filePaths
+  })
+
+  ipcMain.handle("agent:open-source", (_event, projectId, itemId) => {
+    const id = safeId(projectId)
+    if (!id) return
+    const item = loadStore(id).items.find((i) => i.id === itemId)
+    if (!item) return
+    if (item.file) shell.openPath(path.join(contextDir(), id, item.id, item.file))
+    else if (item.url && /^https?:/i.test(item.url)) shell.openExternal(item.url)
+  })
+
+  ipcMain.handle("agent:delete-source", (_event, projectId, itemId) => {
+    const id = safeId(projectId)
+    if (!id || typeof itemId !== "string") return null
+    const store = loadStore(id)
+    store.items = store.items.filter((i) => i.id !== itemId)
+    fs.rmSync(path.join(contextDir(), id, path.basename(itemId)), { recursive: true, force: true })
+    saveStore(id, store)
+    return forPage(store)
+  })
+
+  ipcMain.handle("agent:clear-chat", (_event, projectId) => {
+    const id = safeId(projectId)
+    if (!id) return null
+    const store = loadStore(id)
+    store.messages = []
+    saveStore(id, store)
+    return forPage(store)
+  })
+
+  const busy = new Set()
+
+  ipcMain.handle("agent:send", async (event, request) => {
+    const projectId = safeId(request?.project?.id)
+    if (!projectId) return { ok: false, error: "Choose a project first." }
+    if (busy.has(projectId)) return { ok: false, error: "Still working on the last message." }
+    const key = readKey()
+    if (!key) return { ok: false, error: "Add your Anthropic API key in Settings first." }
+    const text = typeof request.text === "string" ? request.text.trim().slice(0, 50_000) : ""
+    const files = (Array.isArray(request.files) ? request.files : []).filter((f) => typeof f === "string" && fs.existsSync(f) && fs.statSync(f).isFile()).slice(0, 12)
+    if (!text && !files.length) return { ok: false, error: "Nothing to send." }
+
+    const progress = (status) => !event.sender.isDestroyed() && event.sender.send("agent:progress", { projectId, status })
+    busy.add(projectId)
+    const store = loadStore(projectId)
+    const userMessage = {
+      id: newId("m"),
+      role: "user",
+      text,
+      authorId: request.authorId ?? "",
+      authorName: request.authorName ?? "",
+      attachments: files.map((f) => ({ name: path.basename(f) })),
+      createdAt: new Date().toISOString(),
+    }
+    try {
+      // links in the message are read too
+      const urls = [...new Set(text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? [])].slice(0, 8)
+      const materials = []
+      for (const file of files) {
+        try {
+          materials.push({ ...(await readFile(file, progress)), path: file })
+        } catch (error) {
+          materials.push({ kind: "file", name: path.basename(file), path: file, note: `Couldn't read it: ${error.message}` })
+        }
+      }
+      for (const url of urls) {
+        try {
+          materials.push(await readUrl(url, progress))
+        } catch (error) {
+          materials.push({ kind: "link", name: url, url, note: `Couldn't read it: ${error.message}` })
+        }
+      }
+
+      progress(materials.length ? "Organizing" : "Thinking")
+      const result = await callClaude(key, request.project, store, userMessage, materials)
+
+      const now = new Date().toISOString()
+      const filed = []
+      for (const entry of Array.isArray(result.items) ? result.items : []) {
+        const material = entry.material > 0 ? materials[entry.material - 1] : null
+        const item = {
+          id: newId("s"),
+          kind: material ? material.kind : "note",
+          title: String(entry.title || material?.name || "Note").slice(0, 200),
+          summary: String(entry.summary || ""),
+          tags: Array.isArray(entry.tags) ? entry.tags.slice(0, 6).map(String) : [],
+          digest: String(entry.digest || ""),
+          url: material?.url,
+          sourceName: material?.name,
+          createdAt: now,
+          authorId: userMessage.authorId,
+        }
+        if (material?.path) {
+          const folder = path.join(contextDir(), projectId, item.id)
+          fs.mkdirSync(folder, { recursive: true })
+          item.file = path.basename(material.path)
+          fs.copyFileSync(material.path, path.join(folder, item.file))
+        }
+        store.items.push(item)
+        filed.push(item.id)
+      }
+      if (result.brief?.changed && Array.isArray(result.brief.sections) && result.brief.sections.length) {
+        store.brief = {
+          sections: result.brief.sections.map((s) => ({ title: String(s.title), body: String(s.body) })),
+          updatedAt: now,
+        }
+      }
+      store.messages.push(userMessage, {
+        id: newId("m"),
+        role: "agent",
+        text: String(result.reply || "Filed."),
+        sources: filed,
+        tasks: Array.isArray(result.suggested_tasks) ? result.suggested_tasks.slice(0, 8) : [],
+        createdAt: now,
+      })
+      saveStore(projectId, store)
+      return { ok: true, store: forPage(store) }
+    } catch (error) {
+      store.messages.push(userMessage, { id: newId("m"), role: "agent", text: error.message, error: true, createdAt: new Date().toISOString() })
+      saveStore(projectId, store)
+      return { ok: false, error: error.message, store: forPage(store) }
+    } finally {
+      busy.delete(projectId)
+      progress("")
+    }
+  })
+}
+
+module.exports = { setupAgent }

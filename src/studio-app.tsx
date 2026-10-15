@@ -2,10 +2,12 @@
 
 import * as React from "react"
 
-import { bridge, isMac, type Command, type MenuItem, type View } from "./bridge"
+import { bridge, isMac, type AgentStatus, type Command, type MenuItem, type SuggestedTask, type View } from "./bridge"
 import { CredentialsSheet } from "./credentials"
 import { ListView } from "./list-view"
+import { AgentView } from "./agent"
 import { NotesView, TaskNotes, useMe } from "./notes"
+import { SettingsSheet } from "./settings"
 import { TaskBoard } from "./task-board"
 import {
   columns,
@@ -83,6 +85,13 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
   const [inspectorOn, setInspectorOn] = React.useState(true)
   const [linking, setLinking] = React.useState<Project | null>(null)
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [agentStatus, setAgentStatus] = React.useState<AgentStatus | null>(null)
+  const agentComposerRef = React.useRef<HTMLTextAreaElement>(null)
+  const refreshAgent = React.useCallback(() => {
+    void bridge.agent?.status().then(setAgentStatus)
+  }, [])
+  React.useEffect(refreshAgent, [refreshAgent])
   const [message, setMessage] = React.useState("")
   const [sidebarHidden, setSidebarHidden] = React.useState(false)
   const wide = useMedia("(min-width: 1000px)")
@@ -240,6 +249,25 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
     requestAnimationFrame(() => requestAnimationFrame(() => titleRef.current?.focus()))
   }
 
+  /** A task the agent suggested: it goes to the project's backlog, ready to be triaged. */
+  const addSuggestedTask = (p: Project, suggestion: SuggestedTask) => {
+    const task: Task = {
+      id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      key: nextKey(p),
+      title: suggestion.title,
+      description: suggestion.description,
+      projectId: p.id,
+      type: suggestion.type,
+      priority: suggestion.priority,
+      status: "backlog",
+    }
+    update((all) => {
+      const first = all.findIndex((t) => t.status === "backlog")
+      const at = first >= 0 ? first : all.length
+      return [...all.slice(0, at), task, ...all.slice(at)]
+    })
+  }
+
   /** The inspector's edits, saved as they are made. */
   const editTask = (id: string, patch: Partial<Task>) => {
     const field = Object.keys(patch).join(",")
@@ -392,7 +420,12 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
     const typing = isEditable(document.activeElement)
     switch (command.type) {
       case "new-task":
-        if (!linking) createTask()
+        if (linking || settingsOpen) break
+        if (view === "agent") agentComposerRef.current?.focus()
+        else createTask()
+        break
+      case "settings":
+        setSettingsOpen(true)
         break
       case "find":
         if (linking) break
@@ -441,7 +474,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
 
   const keyRef = React.useRef<(event: KeyboardEvent) => void>(() => {})
   keyRef.current = (event) => {
-    if (linking) return
+    if (linking || settingsOpen) return
     const typing = isEditable(document.activeElement)
     // ⌘⌫ deletes the selected task (⌘Z brings it back)
     if (event.metaKey && (event.key === "Backspace" || event.key === "Delete") && !typing) {
@@ -629,6 +662,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
               { value: "board", label: "Board", symbol: "board", title: "Board  ⌥⌘1" },
               { value: "list", label: "List", symbol: "list", title: "List  ⌥⌘2" },
               { value: "notes", label: "Notes", symbol: "note", title: "Notes  ⌥⌘3" },
+              { value: "agent", label: "Agent", symbol: "sparkles", title: "Agent  ⌥⌘4" },
             ]}
           />
           <GlassGroup>
@@ -654,10 +688,11 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
           <ToolbarButton
             onClick={() => {
               if (view === "notes") composerRef.current?.focus()
+              else if (view === "agent") agentComposerRef.current?.focus()
               else createTask()
             }}
-            aria-label={view === "notes" ? "New note" : "New task"}
-            title={view === "notes" ? "New Note  ⇧⌘N" : "New Task  ⌘N"}
+            aria-label={view === "notes" ? "New note" : view === "agent" ? "Message the agent" : "New task"}
+            title={view === "notes" ? "New Note  ⇧⌘N" : view === "agent" ? "Message the agent" : "New Task  ⌘N"}
           >
             <Glyph name="plus" className="size-[18px]" />
           </ToolbarButton>
@@ -734,6 +769,18 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
                 searching={!!words}
                 showProject={!project}
               />
+            ) : view === "agent" ? (
+              <AgentView
+                project={project}
+                projects={projects}
+                members={members}
+                me={me}
+                status={agentStatus}
+                onChooseProject={setProjectId}
+                onAddTask={addSuggestedTask}
+                onOpenSettings={() => setSettingsOpen(true)}
+                composerRef={agentComposerRef}
+              />
             ) : (
               <NotesView
                 notes={visibleNotes}
@@ -779,6 +826,13 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
           ) : null}
         </div>
       </div>
+
+      {settingsOpen ? (
+        <SettingsSheet status={agentStatus} onChanged={refreshAgent} onClose={() => {
+          setSettingsOpen(false)
+          refreshAgent()
+        }} />
+      ) : null}
 
       {linking ? (
         <CredentialsSheet

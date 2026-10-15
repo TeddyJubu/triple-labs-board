@@ -13,6 +13,22 @@ paper tickets, with drag and drop, a task editor, filters, and this week's numbe
 - **Liquid Glass** look, after macOS 26: the sidebar, toolbar controls, inspector and sheets float as panes of glass over the board.
 - Opens in **Light**. View › Appearance switches to Dark or to Match System; in Dark the tickets stay paper on a dark board.
 
+## The project agent (⌥⌘4)
+
+Every project has an agent. Give it anything about the project and it files it and keeps an organized brief:
+
+- **Type** a note, or **paste links**. Web pages are read; **YouTube** videos are transcribed (captions, or the audio when there are none; needs `yt-dlp`).
+- **Drop files** anywhere on the Agent page, or use the paperclip: **PDFs**, **images and screenshots**, **Word, RTF, text, Markdown, CSV**, and **videos and recordings** (MP4, MOV, M4A, MP3, WAV…), which are transcribed **on the Mac** with its own speech recognition. Nothing is uploaded for transcription.
+- The left side is the **Project brief** (Overview, Goals & scope, Requirements, Decisions, People & contacts, Timeline, Resources, Open questions), rewritten as new context arrives, and every **Source** it filed, with a summary and tags. Click a source to open the original.
+- **Ask it things** too: “what did the client decide about refunds?” It answers from what it has filed and names the source.
+- When context implies work, it **suggests tasks**; Add puts them in the project's backlog.
+
+Setup: Triple Labs Board › Settings… (⌘,), paste an Anthropic API key from console.anthropic.com. It is checked with Anthropic, then stored encrypted by the Mac's Keychain; the page never sees it. Choose Sonnet 5.5 (faster) or Opus 5.5 (most thorough). Passwords and keys are never copied into the brief.
+
+Each Mac keeps its own agent data in `~/Library/Application Support/Triple Labs Board/context/`, including a copy of every file dropped in.
+
+The transcription helper (`native/transcribe.swift`) is built by `npm run build:native` (part of `npm start` and `npm run dist`) and needs Xcode or the Command Line Tools.
+
 ## Board, List and Notes
 
 - **Board** (⌥⌘1) is the paper-ticket kanban. **List** (⌥⌘2) shows the same tasks as a table grouped by status; ↑ and ↓ move the selection, Return edits the title, and a column heading sorts (click again to reverse).
@@ -41,7 +57,8 @@ so every teammate links the same note on their own Mac.
   |---|---|
   | ⌘N | New task |
   | ⇧⌘N | New note on the current project |
-  | ⌥⌘1 / ⌥⌘2 / ⌥⌘3 | Board / List / Notes |
+  | ⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4 | Board / List / Notes / Agent |
+  | ⌘, | Settings (the agent's API key and model) |
   | ⇧⌘K | Open the project's credentials note |
   | ⌥⌘I | Show or hide the inspector |
   | Esc | Close the inspector |
@@ -73,7 +90,7 @@ npm run typecheck
 ## Build a release on a Mac
 
 ```bash
-npm run dist             # Apple Silicon: release/Triple Labs Board-1.3.1-arm64.dmg and .zip
+npm run dist             # Apple Silicon: release/Triple Labs Board-1.4.0-arm64.dmg and .zip
 npm run dist:universal   # one build for Apple Silicon and Intel Macs
 ```
 
