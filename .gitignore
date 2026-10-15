@@ -5,3 +5,4 @@ shots/
 build.log
 *.tmp
 .DS_Store
+build/bin/
