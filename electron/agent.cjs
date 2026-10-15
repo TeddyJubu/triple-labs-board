@@ -15,6 +15,7 @@ const fs = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
 const crypto = require("node:crypto")
+const { createAgentSync } = require("./agent-sync.cjs")
 
 // a test server can stand in for Anthropic during development, never in the built app
 const API = (!app.isPackaged && process.env.TLB_ANTHROPIC_BASE) || "https://api.anthropic.com/v1"
@@ -40,13 +41,14 @@ const EXT = {
 }
 const VIDEO = new Set(["mp4", "mov", "m4v", "webm", "mkv"])
 
-function setupAgent({ readJSON, writeJSON, settingsFile }) {
+function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
   const dataDir = () => app.getPath("userData")
   const keyFile = () => path.join(dataDir(), "anthropic-key.bin")
   const contextDir = () => path.join(dataDir(), "context")
   const safeId = (id) => (typeof id === "string" && /^[a-z0-9_-]{1,64}$/i.test(id) ? id : null)
   const storeFile = (projectId) => path.join(contextDir(), `${projectId}.json`)
   const newId = (prefix) => `${prefix}${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`
+  const sync = createAgentSync({ cloud, readJSON, writeJSON, stateFile: () => path.join(dataDir(), "agent-sync.json") })
 
   /* ------------------------------------------------------------ settings and the key */
 
@@ -287,7 +289,12 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
 
   const emptyStore = () => ({ version: 1, brief: { sections: [], updatedAt: null }, items: [], messages: [] })
   const loadStore = (projectId) => ({ ...emptyStore(), ...(readJSON(storeFile(projectId)) ?? {}) })
-  const saveStore = (projectId, store) => writeJSON(storeFile(projectId), store)
+  const rawSave = (projectId, store) => writeJSON(storeFile(projectId), store)
+  // every change the agent makes is sent to the team a moment later
+  const saveStore = (projectId, store) => {
+    rawSave(projectId, store)
+    sync.schedule()
+  }
   // the page gets everything except the long digests, which only the agent reads
   const forPage = (store) => ({ ...store, items: store.items.map(({ digest, ...item }) => ({ ...item, hasDigest: !!digest })) })
 
@@ -385,7 +392,119 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
     return parts.reverse().join("\n")
   }
 
-  async function callClaude(key, project, store, message, materials) {
+  /** Whose Claude key to use: the team's (through the Worker) if it has been shared, otherwise this Mac's own. */
+  function transport() {
+    if (cloud.teamKeyAvailable()) return { via: "team" }
+    const key = readKey()
+    return key ? { via: "own", key } : null
+  }
+
+  const IDLE_MS = 120_000
+
+  /** Sends one request to Claude and reads the streamed answer; resolves with the organize tool's input. */
+  async function askClaude(how, payload) {
+    const controller = new AbortController()
+    let idle = setTimeout(() => controller.abort(), IDLE_MS)
+    const touch = () => {
+      clearTimeout(idle)
+      idle = setTimeout(() => controller.abort(), IDLE_MS)
+    }
+    try {
+      const body = JSON.stringify({ ...payload, stream: true })
+      const response =
+        how.via === "team"
+          ? await cloud.open("POST", "/api/claude/messages", body, { "content-type": "application/json" }, controller.signal)
+          : await net.fetch(`${API}/messages`, {
+              method: "POST",
+              headers: { "content-type": "application/json", "x-api-key": how.key, "anthropic-version": "2023-06-01" },
+              body,
+              signal: controller.signal,
+            })
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}))
+        const said = typeof failure?.error === "string" ? failure.error : failure?.error?.message ?? `status ${response.status}`
+        if (response.status === 401) {
+          throw new Error(
+            how.via === "team" && typeof failure?.error === "string"
+              ? "Your team access was removed. Ask an admin for a new code."
+              : how.via === "team"
+                ? "The team's Claude key was refused. An admin can update it in Settings."
+                : "Claude refused the API key. Check it in Settings."
+          )
+        }
+        if (response.status === 409 && how.via === "team") throw new Error("The team hasn't shared a Claude key. Ask an admin, or add your own in Settings.")
+        if (response.status === 429) throw new Error("Claude is rate-limiting this key. Try again in a minute.")
+        if (response.status === 529 || response.status >= 500) throw new Error("Claude is busy right now. Try again in a moment.")
+        throw new Error(`Claude couldn't read this: ${said}`)
+      }
+      if ((response.headers.get("content-type") ?? "").includes("application/json")) {
+        const whole = await response.json()
+        const use = whole.content?.find((c) => c.type === "tool_use")
+        if (!use) throw new Error("Claude answered without organizing anything. Try again.")
+        return use.input
+      }
+
+      // server-sent events: the tool's input arrives as pieces of JSON
+      const decoder = new TextDecoder()
+      const reader = response.body.getReader()
+      const blocks = new Map()
+      let stop = ""
+      let buffer = ""
+      const handle = (event) => {
+        if (event.type === "content_block_start" && event.content_block?.type === "tool_use") blocks.set(event.index, { json: "" })
+        else if (event.type === "content_block_delta" && event.delta?.type === "input_json_delta") {
+          const block = blocks.get(event.index)
+          if (block) block.json += event.delta.partial_json ?? ""
+        } else if (event.type === "message_delta" && event.delta?.stop_reason) stop = event.delta.stop_reason
+        else if (event.type === "error") {
+          const kind = event.error?.type
+          if (kind === "overloaded_error") throw new Error("Claude is busy right now. Try again in a moment.")
+          if (kind === "rate_limit_error") throw new Error("Claude is rate-limiting this key. Try again in a minute.")
+          throw new Error(`Claude stopped: ${event.error?.message ?? "unknown error"}`)
+        }
+      }
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        touch()
+        buffer += decoder.decode(value, { stream: true })
+        let at
+        while ((at = buffer.indexOf("\n\n")) >= 0) {
+          const raw = buffer.slice(0, at)
+          buffer = buffer.slice(at + 2)
+          const data = raw
+            .split("\n")
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trim())
+            .join("")
+          if (data) {
+            let event
+            try {
+              event = JSON.parse(data)
+            } catch {
+              continue
+            }
+            handle(event)
+          }
+        }
+      }
+      if (stop === "max_tokens") throw new Error("That was too much to organize in one go. Try sending fewer materials at a time.")
+      const block = [...blocks.values()][0]
+      if (!block) throw new Error("Claude answered without organizing anything. Try again.")
+      try {
+        return JSON.parse(block.json || "{}")
+      } catch {
+        throw new Error("Claude's answer was cut off. Try again.")
+      }
+    } catch (error) {
+      if (error.name === "AbortError") throw new Error("Claude stopped responding. Try again.")
+      throw error
+    } finally {
+      clearTimeout(idle)
+    }
+  }
+
+  async function callClaude(how, project, store, message, materials) {
     const recent = store.messages
       .slice(-10)
       .map((m) => `${m.role === "user" ? m.authorName || "Team" : "Agent"}: ${m.text}`)
@@ -407,44 +526,51 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
       if (m.block) content.push(m.block)
     })
 
-    const response = await net.fetch(`${API}/messages`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({
-        model: model(),
-        max_tokens: 16000,
-        system: systemPrompt(project),
-        tools: [ORGANIZE_TOOL],
-        tool_choice: { type: "tool", name: "organize" },
-        messages: [{ role: "user", content }],
-      }),
+    return askClaude(how, {
+      model: model(),
+      max_tokens: 16000,
+      system: systemPrompt(project),
+      tools: [ORGANIZE_TOOL],
+      tool_choice: { type: "tool", name: "organize" },
+      messages: [{ role: "user", content }],
     })
-    const body = await response.json().catch(() => ({}))
-    if (!response.ok) {
-      const said = body?.error?.message ?? `status ${response.status}`
-      if (response.status === 401) throw new Error("Claude refused the API key. Check it in Settings.")
-      if (response.status === 429) throw new Error("Claude is rate-limiting this key. Try again in a minute.")
-      if (response.status === 529 || response.status >= 500) throw new Error("Claude is busy right now. Try again in a moment.")
-      throw new Error(`Claude couldn't read this: ${said}`)
-    }
-    const use = body.content?.find((c) => c.type === "tool_use")
-    if (!use) throw new Error("Claude answered without organizing anything. Try again.")
-    return use.input
   }
 
   /* ------------------------------------------------------------ requests from the page */
 
   ipcMain.handle("agent:status", () => {
+    cloud.refreshSoon()
     const key = readKey()
+    const team = cloud.status()
     return {
       hasKey: !!key,
       keyHint: key ? key.slice(-4) : "",
+      // the team's key, if an admin shared it, is used before this Mac's own
+      teamKey: cloud.teamKeyAvailable(),
+      teamKeyHint: team.teamKeyHint,
+      ready: !!key || cloud.teamKeyAvailable(),
       model: model(),
       models: MODELS,
       transcription: fs.existsSync(transcriberPath()),
       youtube: !!which("yt-dlp"),
       encrypted: safeStorage.isEncryptionAvailable(),
     }
+  })
+
+  // an admin shares this Mac's key with the team: the Worker keeps it encrypted and Macs never see it again
+  ipcMain.handle("agent:share-key", async () => {
+    const key = readKey()
+    if (!key) return { ok: false, error: "Add your own Anthropic API key first, then share it." }
+    const reply = await cloud.request("PUT", "/api/admin/anthropic-key", { key })
+    if (!reply.ok) return { ok: false, error: reply.data?.error ?? "Couldn't share the key. Are you an admin?" }
+    await cloud.refresh()
+    return { ok: true }
+  })
+  ipcMain.handle("agent:unshare-key", async () => {
+    const reply = await cloud.request("DELETE", "/api/admin/anthropic-key")
+    if (!reply.ok) return { ok: false, error: reply.data?.error ?? "Couldn't stop sharing the key." }
+    await cloud.refresh()
+    return { ok: true }
   })
 
   ipcMain.handle("agent:set-key", async (_event, key) => {
@@ -484,13 +610,18 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
     return canceled ? [] : filePaths
   })
 
-  ipcMain.handle("agent:open-source", (_event, projectId, itemId) => {
+  ipcMain.handle("agent:open-source", async (_event, projectId, itemId) => {
     const id = safeId(projectId)
-    if (!id) return
+    if (!id) return { ok: false }
     const item = loadStore(id).items.find((i) => i.id === itemId)
-    if (!item) return
-    if (item.file) shell.openPath(path.join(contextDir(), id, item.id, item.file))
-    else if (item.url && /^https?:/i.test(item.url)) shell.openExternal(item.url)
+    if (!item) return { ok: false }
+    if (item.file) {
+      // a file added on another Mac is fetched from the team the first time
+      const file = await sync.ensureFile(id, item)
+      if (!file) return { ok: false, error: `“${item.file}” was added on another Mac and isn't available here yet. It arrives when that Mac syncs.` }
+      shell.openPath(file)
+    } else if (item.url && /^https?:/i.test(item.url)) shell.openExternal(item.url)
+    return { ok: true }
   })
 
   ipcMain.handle("agent:delete-source", (_event, projectId, itemId) => {
@@ -518,15 +649,20 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
     const projectId = safeId(request?.project?.id)
     if (!projectId) return { ok: false, error: "Choose a project first." }
     if (busy.has(projectId)) return { ok: false, error: "Still working on the last message." }
-    const key = readKey()
-    if (!key) return { ok: false, error: "Add your Anthropic API key in Settings first." }
+    const how = transport()
+    if (!how) return { ok: false, error: "Add your Anthropic API key in Settings first, or ask an admin to share the team's." }
     const text = typeof request.text === "string" ? request.text.trim().slice(0, 50_000) : ""
     const files = (Array.isArray(request.files) ? request.files : []).filter((f) => typeof f === "string" && fs.existsSync(f) && fs.statSync(f).isFile()).slice(0, 12)
     if (!text && !files.length) return { ok: false, error: "Nothing to send." }
 
     const progress = (status) => !event.sender.isDestroyed() && event.sender.send("agent:progress", { projectId, status })
     busy.add(projectId)
-    const store = loadStore(projectId)
+    // one person at a time per project, so two people's messages can't overwrite each other's brief
+    const lock = await sync.lock(projectId)
+    if (!lock.ok) {
+      busy.delete(projectId)
+      return { ok: false, error: lock.error }
+    }
     const userMessage = {
       id: newId("m"),
       role: "user",
@@ -537,6 +673,11 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
       createdAt: new Date().toISOString(),
     }
     try {
+      // start from what the team has filed so far
+      progress("Checking for the team's latest")
+      await sync.pullNow()
+      const store = loadStore(projectId)
+
       // links in the message are read too
       const urls = [...new Set(text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? [])].slice(0, 8)
       const materials = []
@@ -556,8 +697,10 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
       }
 
       progress(materials.length ? "Organizing" : "Thinking")
-      const result = await callClaude(key, request.project, store, userMessage, materials)
+      const result = await callClaude(how, request.project, store, userMessage, materials)
 
+      // the answer goes onto the freshest copy: the team may have added things while Claude was thinking
+      const current = loadStore(projectId)
       const now = new Date().toISOString()
       const filed = []
       for (const entry of Array.isArray(result.items) ? result.items : []) {
@@ -580,16 +723,16 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
           item.file = path.basename(material.path)
           fs.copyFileSync(material.path, path.join(folder, item.file))
         }
-        store.items.push(item)
+        current.items.push(item)
         filed.push(item.id)
       }
       if (result.brief?.changed && Array.isArray(result.brief.sections) && result.brief.sections.length) {
-        store.brief = {
+        current.brief = {
           sections: result.brief.sections.map((s) => ({ title: String(s.title), body: String(s.body) })),
           updatedAt: now,
         }
       }
-      store.messages.push(userMessage, {
+      current.messages.push(userMessage, {
         id: newId("m"),
         role: "agent",
         text: String(result.reply || "Filed."),
@@ -597,17 +740,45 @@ function setupAgent({ readJSON, writeJSON, settingsFile }) {
         tasks: Array.isArray(result.suggested_tasks) ? result.suggested_tasks.slice(0, 8) : [],
         createdAt: now,
       })
-      saveStore(projectId, store)
-      return { ok: true, store: forPage(store) }
+      saveStore(projectId, current)
+      sync.schedule(0)
+      return { ok: true, store: forPage(current) }
     } catch (error) {
-      store.messages.push(userMessage, { id: newId("m"), role: "agent", text: error.message, error: true, createdAt: new Date().toISOString() })
-      saveStore(projectId, store)
-      return { ok: false, error: error.message, store: forPage(store) }
+      const current = loadStore(projectId)
+      current.messages.push(userMessage, { id: newId("m"), role: "agent", text: error.message, error: true, createdAt: new Date().toISOString() })
+      saveStore(projectId, current)
+      return { ok: false, error: error.message, store: forPage(current) }
     } finally {
+      await sync.unlock(projectId)
       busy.delete(projectId)
       progress("")
     }
   })
+
+  // hands the stores to team sync, once the app is running
+  return {
+    /** The app came to the front: catch up with the team now. */
+    wake: () => sync.schedule(0),
+    start() {
+      sync.attach({
+        projects: () => {
+          try {
+            return fs.readdirSync(contextDir()).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((id) => safeId(id))
+          } catch {
+            return []
+          }
+        },
+        load: loadStore,
+        save: rawSave,
+        active: cloud.active,
+        fileDir: (projectId, itemId) => path.join(contextDir(), projectId, path.basename(itemId)),
+        removeFiles: (projectId, itemId) => fs.rmSync(path.join(contextDir(), projectId, path.basename(itemId)), { recursive: true, force: true }),
+        changed: (projectId) => {
+          for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send("agent:changed", { projectId })
+        },
+      })
+    },
+  }
 }
 
 module.exports = { setupAgent }

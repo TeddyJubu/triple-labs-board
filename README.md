@@ -25,7 +25,7 @@ Every project has an agent. Give it anything about the project and it files it a
 
 Setup: Triple Labs Board › Settings… (⌘,), paste an Anthropic API key from console.anthropic.com. It is checked with Anthropic, then stored encrypted by the Mac's Keychain; the page never sees it. Choose Sonnet 5.5 (faster) or Opus 5.5 (most thorough). Passwords and keys are never copied into the brief.
 
-Each Mac keeps its own agent data in `~/Library/Application Support/Triple Labs Board/context/`, including a copy of every file dropped in.
+With a team connected, the briefs, sources and conversations (and the files dropped in) are shared with everyone. Without one, each Mac keeps its own in `~/Library/Application Support/Triple Labs Board/context/`, including a copy of every file dropped in. Only one person at a time can add to a project's agent; the others see "Someone else is adding to this project" until it finishes.
 
 The transcription helper (`native/transcribe.swift`) is built by `npm run build:native` (part of `npm start` and `npm run dist`) and needs Xcode or the Command Line Tools.
 
@@ -45,8 +45,59 @@ The transcription helper (`native/transcribe.swift`) is built by `npm run build:
 The first time, macOS asks whether Triple Labs Board may control Notes. Allow it; you can change this later in
 System Settings › Privacy & Security › Automation.
 
-Tasks, notes and credential links are saved on each Mac. The Apple Note itself is shared through iCloud,
-so every teammate links the same note on their own Mac.
+Credential links sync with the team like everything else, but only the note's title and link; passwords never leave the Apple Note,
+which is shared through iCloud. The team server refuses a credential record that has a field that could hold a password.
+
+## Team sync (Cloudflare)
+
+Without a team the app works alone, as before. Connect it to the team's server and everyone sees the same
+projects, tickets, notes, credential links and project agents, within a few seconds of a change.
+
+**How it works.** A small Cloudflare Worker (`cloud/`) keeps the team's data in D1 (SQLite) and the agent's
+dropped files in R2. Each Mac sends only the fields you changed and merges in what others changed field by field,
+so two people editing different parts of the same ticket never overwrite each other. Dragging a ticket changes
+only that ticket. If you are offline, nothing is lost: the board keeps your changes and sends them when it
+is back. If two people change the *same* field at the same moment, the later one wins. Deleting a ticket someone
+else is editing deletes it. ⌘Z never undoes a teammate's work, only yours.
+
+**Joining.** An admin opens Settings › Team › People, chooses Copy Invite beside a name, and sends that
+code to that person **privately** (a code is that person's key). They open Settings › Team, paste it, and
+choose Join; or they click an invite link, `triplelabs-board://join?code=…`. Removing someone, or choosing New
+Code, cuts off the old access at once. Everyone who joins gets their own token, so a lost Mac can be cut off alone.
+The first person to join an empty team seeds it with their board, so the admin joins first. Joining a team that
+already has a board replaces the Mac's board with the team's, after saving a backup.
+
+**The agent and Claude.** An admin can choose Share With Team in Settings › Project agent. The Anthropic API key
+is then stored encrypted on the server and used on teammates' behalf; no one can read it back, and
+Stop Sharing removes it. A Mac with no shared key can still use its own.
+
+**Deploy it (once).** You need a Cloudflare account and `wrangler` (installed by `npm install` in `cloud/`):
+
+```bash
+cd cloud
+npm install
+npx wrangler login
+npx wrangler d1 create triple-labs-board           # copy the database_id into wrangler.jsonc
+npx wrangler r2 bucket create triple-labs-board-files
+npx wrangler d1 migrations apply triple-labs-board --remote
+openssl rand -base64 32 | npx wrangler secret put KEY_SECRET      # seals the shared API key; keep it, changing it loses the key
+openssl rand -base64 24 | tee /dev/stderr | npx wrangler secret put ADMIN_KEY   # creates the first admin; note it
+npx wrangler deploy
+```
+
+Then create the first admin (this is the one call that uses `ADMIN_KEY`; after it, admins invite from the app):
+
+```bash
+curl -sS -X POST https://<your-worker>.workers.dev/api/admin/invites \
+  -H "x-admin-key: $ADMIN_KEY" -H "content-type: application/json" \
+  -d '{"id":"teddy","name":"Teddy","admin":true}'
+```
+
+and paste the `code` it returns into Settings › Team on that person's Mac. `npm run dev` in `cloud/` runs the
+same Worker locally (`.dev.vars` holds test secrets) and `npm test` runs its checks.
+
+**Cost.** The app polls every 5 seconds while a window is in front and once a minute otherwise, so a team of three
+stays well inside Cloudflare's free tier.
 
 ## What makes it a Mac app
 
@@ -58,7 +109,8 @@ so every teammate links the same note on their own Mac.
   | ⌘N | New task |
   | ⇧⌘N | New note on the current project |
   | ⌥⌘1 / ⌥⌘2 / ⌥⌘3 / ⌥⌘4 | Board / List / Notes / Agent |
-  | ⌘, | Settings (the agent's API key and model) |
+  | ⌘, | Settings (team, the agent's API key and model) |
+  | ⌥⌘S | Sync now |
   | ⇧⌘K | Open the project's credentials note |
   | ⌥⌘I | Show or hide the inspector |
   | Esc | Close the inspector |
@@ -72,7 +124,7 @@ so every teammate links the same note on their own Mac.
   | Enter | Open the focused ticket |
 
 - **Dock:** the icon badge shows how many open tasks are overdue.
-- **Saving:** tasks, notes and credential links are saved to `~/Library/Application Support/Triple Labs Board/board.json` after every change (File › Show Board File in Finder). There is no Save command.
+- **Saving:** tasks, notes and credential links are saved to `~/Library/Application Support/Triple Labs Board/board.json` after every change (File › Show Board File in Finder), and sent to the team when you are connected. There is no Save command.
 - **Board menu:** Reset to Sample Data asks first, and can be undone.
 - **Security:** sandboxed, context-isolated renderer with a strict Content Security Policy. The page cannot reach Node or the network; links open in your browser.
 
@@ -90,7 +142,7 @@ npm run typecheck
 ## Build a release on a Mac
 
 ```bash
-npm run dist             # Apple Silicon: release/Triple Labs Board-1.4.0-arm64.dmg and .zip
+npm run dist             # Apple Silicon: release/Triple Labs Board-1.5.0-arm64.dmg and .zip
 npm run dist:universal   # one build for Apple Silicon and Intel Macs
 ```
 

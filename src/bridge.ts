@@ -15,6 +15,7 @@ export type Command =
   | { type: "credentials" }
   | { type: "link-credentials" }
   | { type: "settings" }
+  | { type: "sync" }
 
 export type View = "board" | "list" | "notes" | "agent"
 
@@ -65,8 +66,14 @@ export interface AgentStore {
 }
 
 export interface AgentStatus {
+  /** This Mac has its own Anthropic key. */
   hasKey: boolean
   keyHint: string
+  /** The team has shared a Claude key (it is used first). */
+  teamKey: boolean
+  teamKeyHint: string
+  /** Either key is available, so the agent can work. */
+  ready: boolean
   model: string
   models: { id: string; name: string; note: string }[]
   transcription: boolean
@@ -78,6 +85,11 @@ export interface AgentBridge {
   status: () => Promise<AgentStatus>
   setKey: (key: string) => Promise<{ ok: boolean; error?: string }>
   setModel: (id: string) => Promise<void>
+  /** Admins: share this Mac's key with the team (kept encrypted on the server). */
+  shareKey: () => Promise<{ ok: boolean; error?: string }>
+  unshareKey: () => Promise<{ ok: boolean; error?: string }>
+  /** The team changed a project's agent (new source, a message, a new brief). */
+  onChanged: (handler: (update: { projectId: string }) => void) => () => void
   load: (projectId: string) => Promise<AgentStore | null>
   send: (request: {
     project: { id: string; name: string; client: string }
@@ -87,11 +99,57 @@ export interface AgentBridge {
     authorName: string
   }) => Promise<{ ok: boolean; error?: string; store?: AgentStore }>
   pickFiles: () => Promise<string[]>
-  openSource: (projectId: string, itemId: string) => Promise<void>
+  openSource: (projectId: string, itemId: string) => Promise<{ ok: boolean; error?: string }>
   deleteSource: (projectId: string, itemId: string) => Promise<AgentStore | null>
   clearChat: (projectId: string) => Promise<AgentStore | null>
   onProgress: (handler: (update: { projectId: string; status: string }) => void) => () => void
   pathForFile: (file: File) => string
+}
+
+/* ---------------------------------------------------------------- the team */
+
+export interface CloudMember {
+  id: string
+  name: string
+  admin: boolean
+}
+
+export interface CloudStatus {
+  connected: boolean
+  server: string
+  host: string
+  member: CloudMember | null
+  /** An admin has shared a Claude key with the team. */
+  teamKey: boolean
+  teamKeyHint: string
+  /** "revoked" when the server no longer accepts this Mac's code. */
+  problem: string
+}
+
+export interface TeamRow {
+  id: string
+  name: string
+  admin: boolean
+  lastSeen: string | null
+  revoked: boolean
+}
+
+export interface CloudBridge {
+  status: () => Promise<CloudStatus>
+  join: (code: string) => Promise<{ ok: boolean; error?: string; status?: CloudStatus }>
+  leave: () => Promise<CloudStatus>
+  /** Only the sync routes are allowed; the token never leaves the Mac app. */
+  request: (method: "GET" | "POST", path: string, body?: unknown) => Promise<{ ok: boolean; status: number; data: any; offline?: boolean }> // eslint-disable-line @typescript-eslint/no-explicit-any
+  loadState: () => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
+  saveState: (state: unknown) => Promise<void>
+  backup: () => Promise<void>
+  members: () => Promise<{ ok: boolean; members?: TeamRow[]; error?: string }>
+  team: () => Promise<{ ok: boolean; members?: TeamRow[]; error?: string }>
+  /** Admins: makes a code for one person and copies it. */
+  invite: (who: { id: string; name: string }) => Promise<{ ok: boolean; error?: string; copied?: boolean; link?: string }>
+  removeMember: (id: string) => Promise<{ ok: boolean; error?: string }>
+  copy: (text: string) => Promise<void>
+  onStatus: (handler: (status: CloudStatus) => void) => () => void
 }
 
 /** One item of a native menu (a context menu, or a toolbar pop-up). */
@@ -123,6 +181,8 @@ export interface Bridge {
   alert?: (alert: Alert) => Promise<void>
   /** The project agent; only in the Mac app. */
   agent?: AgentBridge
+  /** Team sync; only in the Mac app. */
+  cloud?: CloudBridge
 }
 
 declare global {

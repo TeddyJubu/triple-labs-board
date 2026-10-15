@@ -7,6 +7,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell } = require("electron")
 const { execFile } = require("node:child_process")
 const { setupAgent } = require("./agent.cjs")
+const { createCloud } = require("./cloud.cjs")
 const fs = require("node:fs")
 const path = require("node:path")
 
@@ -40,6 +41,9 @@ function writeJSON(file, value) {
   fs.writeFileSync(temporary, JSON.stringify(value, null, 2))
   fs.renameSync(temporary, file)
 }
+
+// the team connection (sync with the Cloudflare Worker); see cloud.cjs
+const cloud = createCloud({ readJSON, writeJSON })
 
 /* ------------------------------------------------------------ the window */
 
@@ -204,8 +208,12 @@ function buildMenu() {
         },
         { label: "Link Credentials Note…", enabled: !!currentProject, click: () => send({ type: "link-credentials" }) },
         { type: "separator" },
+        { label: "Sync Now", accelerator: "Alt+CmdOrCtrl+S", enabled: cloud.status().connected, click: () => send({ type: "sync" }) },
+        { type: "separator" },
         {
           label: "Reset to Sample Data…",
+          // with team sync on, this would empty the board for everyone
+          enabled: !cloud.status().connected,
           click: async () => {
             const { response } = await dialog.showMessageBox(win, {
               type: "warning",
@@ -347,7 +355,7 @@ ipcMain.on("board:overdue", (_event, count) => {
   if (app.dock) app.dock.setBadge(Number(count) > 0 ? String(count) : "")
 })
 
-setupAgent({ readJSON, writeJSON, settingsFile })
+const agent = setupAgent({ readJSON, writeJSON, settingsFile, cloud })
 
 /* ------------------------------------------------------------ app lifecycle */
 
@@ -370,6 +378,11 @@ app.whenReady().then(() => {
   })
   buildMenu()
   createWindow()
+  cloud.start()
+  agent.start()
+  cloud.onStatus(() => buildMenu())
+  app.on("browser-window-focus", () => agent.wake())
+  buildMenu()
   // clicking the Dock icon with no window open brings one back, as Mac apps do
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

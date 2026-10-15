@@ -15,6 +15,16 @@ await build({
   define: { "process.env.NODE_ENV": '"production"' },
   logLevel: "warning",
 })
+// the sync rules are shared with the Mac app's main process, as a CommonJS copy
+await build({
+  entryPoints: ["src/sync-core.ts"],
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  target: "node22",
+  outfile: "electron/sync-core.gen.cjs",
+  logLevel: "warning",
+})
 execFileSync("npx", ["@tailwindcss/cli", "-i", "src/styles.css", "-o", "dist/styles.css", "--minify"], { stdio: "inherit" })
 cpSync("src/index.html", "dist/index.html")
 cpSync("src/fonts", "dist/fonts", { recursive: true })

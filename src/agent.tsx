@@ -115,9 +115,14 @@ function ProjectAgent({
     const off = agent.onProgress((update) => {
       if (update.projectId === project.id) setWorking(update.status)
     })
+    // a teammate added something to this project: show it
+    const offTeam = agent.onChanged((update) => {
+      if (update.projectId === project.id) void agent.load(project.id).then((s) => live && s && setStore(s))
+    })
     return () => {
       live = false
       off()
+      offTeam()
     }
   }, [agent, project.id])
 
@@ -158,7 +163,7 @@ function ProjectAgent({
 
   const sources = store ? [...store.items].reverse() : []
   const sections = store?.brief.sections ?? []
-  const ready = status?.hasKey
+  const ready = status?.ready
 
   return (
     <div
@@ -229,7 +234,11 @@ function ProjectAgent({
                     item={item}
                     members={members}
                     highlight={highlight === item.id}
-                    onOpen={() => void agent.openSource(project.id, item.id)}
+                    onOpen={() =>
+                      void agent.openSource(project.id, item.id).then((result) => {
+                        if (result && !result.ok && result.error) void bridge.alert?.({ message: "Can't open this file yet", detail: result.error })
+                      })
+                    }
                     onDelete={async () => {
                       const next = await agent.deleteSource(project.id, item.id)
                       if (next) setStore(next)
@@ -279,10 +288,10 @@ function ProjectAgent({
               <Glyph name="sparkles" className="size-8 text-accent" />
               <p className="text-[13px] font-semibold">Connect Claude to start</p>
               <p className="text-xs leading-relaxed text-label-2">
-                The agent uses your Anthropic API key, kept encrypted in this Mac's Keychain.
+                The agent uses the team's Claude key if an admin has shared one, otherwise your own Anthropic API key, kept encrypted in this Mac's Keychain.
               </p>
               <PushButton variant="primary" size="small" onClick={onOpenSettings}>
-                Add API Key…
+                Open Settings…
               </PushButton>
             </div>
           ) : !store?.messages.length && !pending ? (
@@ -356,7 +365,7 @@ function ProjectAgent({
               }}
               rows={1}
               aria-label="Message the agent"
-              placeholder={ready ? "Add context, paste a link, or ask…" : "Add an API key to start"}
+              placeholder={ready ? "Add context, paste a link, or ask…" : "Connect Claude to start"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[13px] leading-[1.45] text-label outline-none [field-sizing:content] disabled:opacity-50"
             />
             <div className="flex items-center gap-1 px-2 pb-2">

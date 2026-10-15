@@ -1,0 +1,20 @@
+{
+  "name": "triple-labs-board-cloud",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Sync backend for Triple Labs Board: a Cloudflare Worker with D1 and R2.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc -p .",
+    "deploy": "wrangler deploy",
+    "db:local": "wrangler d1 migrations apply triple-labs-board --local",
+    "db:remote": "wrangler d1 migrations apply triple-labs-board --remote",
+    "test": "node test/sync.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261006.1",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.151.0"
+  }
+}

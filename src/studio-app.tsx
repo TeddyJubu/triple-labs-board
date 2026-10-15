@@ -2,7 +2,8 @@
 
 import * as React from "react"
 
-import { bridge, isMac, type AgentStatus, type Command, type MenuItem, type SuggestedTask, type View } from "./bridge"
+import { bridge, isMac, type AgentStatus, type CloudStatus, type Command, type MenuItem, type SuggestedTask, type View } from "./bridge"
+import { BoardSync, type SyncStatus } from "./cloud-sync"
 import { CredentialsSheet } from "./credentials"
 import { ListView } from "./list-view"
 import { AgentView } from "./agent"
@@ -74,11 +75,26 @@ function placeAtEnd(all: Task[], task: Task) {
 }
 
 export function StudioBoard({ projects = sampleProjects, members = team, initialTasks }: StudioBoardProps) {
-  const [data, setData] = React.useState<BoardData>({ version: 2, tasks: [], notes: [], credentials: {} })
+  const [data, setDataState] = React.useState<BoardData>({ version: 2, tasks: [], notes: [], credentials: {} })
+  // the board is also kept in a ref and updated at once, so that changes from teammates (which arrive
+  // from timers) always merge into the very latest board, never into one that is about to change
+  const dataRef = React.useRef(data)
+  const setData = React.useCallback((next: BoardData | ((current: BoardData) => BoardData)) => {
+    const value = typeof next === "function" ? next(dataRef.current) : next
+    dataRef.current = value
+    setDataState(value)
+  }, [])
   const tasks = data.tasks
   const [ready, setReady] = React.useState(false)
   const [view, setView] = React.useState<View>("board")
-  const [me, setMe] = useMe(members)
+  const [localMe, setMe] = useMe(members)
+  const [cloud, setCloud] = React.useState<CloudStatus | null>(null)
+  const [syncStatus, setSyncStatus] = React.useState<SyncStatus>({ phase: "idle" })
+  const syncRef = React.useRef<BoardSync | null>(null)
+  // once this Mac has joined the team, who is using it is who the team code says
+  const teamOn = !!cloud?.connected && !cloud.problem
+  const teamMe = teamOn && cloud?.member && members.some((m) => m.id === cloud.member?.id) ? cloud.member.id : ""
+  const me = teamMe || localMe
   const [projectId, setProjectId] = React.useState<string>("all")
   const [memberId, setMemberId] = React.useState<string>("all")
   const [query, setQuery] = React.useState("")
@@ -93,6 +109,11 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   }, [])
   React.useEffect(refreshAgent, [refreshAgent])
   const [message, setMessage] = React.useState("")
+  const teamKeyShared = !!cloud?.teamKey
+  React.useEffect(() => {
+    if (view === "agent") refreshAgent()
+  }, [view, refreshAgent])
+  React.useEffect(refreshAgent, [teamKeyShared, cloud?.connected, refreshAgent])
   const [sidebarHidden, setSidebarHidden] = React.useState(false)
   const wide = useMedia("(min-width: 1000px)")
   const roomy = useMedia("(min-width: 1220px)")
@@ -130,6 +151,64 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   React.useEffect(() => {
     if (ready) void bridge.save(data)
   }, [data, ready])
+
+  /* ------------------------------------------------------------ the team */
+
+  React.useEffect(() => {
+    void bridge.cloud?.status().then(setCloud)
+    return bridge.cloud?.onStatus(setCloud)
+  }, [])
+
+  const teamKey = teamOn && cloud?.member ? `${cloud.server}|${cloud.member.id}` : ""
+  React.useEffect(() => {
+    const link = bridge.cloud
+    if (!ready || !teamKey || !link || !cloud?.member) return
+    const engine = new BoardSync(
+      { request: (method, path, body) => link.request(method, path, body) },
+      {
+        get: () => dataRef.current,
+        set: (next) => setData(next),
+        // undo and redo follow what teammates did, so ⌘Z can never take their work away
+        rebase: (fn) => {
+          past.current = past.current.map(fn)
+          future.current = future.current.map(fn)
+        },
+        replace: (next) => {
+          past.current = []
+          future.current = []
+          lastEdit.current = null
+          draftId.current = null
+          setSelectedId(null)
+          setData(next)
+        },
+        loadState: () => link.loadState(),
+        saveState: (state) => link.saveState(state),
+        backup: () => link.backup(),
+        // a brand-new ticket with no title yet stays private until it has one
+        hidden: () => {
+          const id = draftId.current
+          const draft = id ? dataRef.current.tasks.find((t) => t.id === id) : undefined
+          return draft && !draft.title.trim() ? new Set([draft.id]) : new Set<string>()
+        },
+      },
+      { server: cloud.server, member: cloud.member.id },
+      setSyncStatus,
+      () => document.hasFocus()
+    )
+    syncRef.current = engine
+    void engine.start()
+    const wake = () => void engine.syncNow()
+    window.addEventListener("focus", wake)
+    return () => {
+      engine.stop()
+      syncRef.current = null
+      window.removeEventListener("focus", wake)
+      setSyncStatus({ phase: "idle" })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, teamKey])
+  // a moment after anything changes here, it goes to the team
+  React.useEffect(() => syncRef.current?.poke(), [data])
 
   // the Dock icon shows how many open tasks are overdue
   const overdue = tasks.filter((t) => t.status !== "done" && t.due && daysUntil(t.due) < 0).length
@@ -427,6 +506,9 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
       case "settings":
         setSettingsOpen(true)
         break
+      case "sync":
+        void syncRef.current?.syncNow()
+        break
       case "find":
         if (linking) break
         searchRef.current?.focus()
@@ -590,34 +672,64 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
           </ul>
         </nav>
 
-        {/* who is using this Mac: notes are written as this person */}
-        <label className="relative mx-2 mb-2 flex h-11 items-center gap-2.5 rounded-[14px] px-2.5 hover:bg-fill-2">
-          <Avatar member={members.find((m) => m.id === me)} size={22} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] leading-tight font-medium">
-              {members.find((m) => m.id === me)?.name ?? "Who are you?"}
-            </span>
-            <span className="block truncate text-[11px] leading-tight text-label-2">
-              {me ? "Notes are written as you" : "Choose, so notes have your name"}
-            </span>
-          </span>
-          <Glyph name="chevrons" className="size-3 text-label-2" />
-          <select
-            value={me}
-            onChange={(e) => setMe(e.target.value)}
-            aria-label="You are"
-            className="absolute inset-0 appearance-none opacity-0"
+        {/* who is using this Mac: notes are written as this person; with team sync on, the team code says who */}
+        {teamMe ? (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title={syncDetail(syncStatus)}
+            className="relative mx-2 mb-2 flex h-11 items-center gap-2.5 rounded-[14px] px-2.5 text-left hover:bg-fill-2"
           >
-            <option value="" disabled>
-              Who are you?
-            </option>
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            <Avatar member={members.find((m) => m.id === me)} size={22} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] leading-tight font-medium">{members.find((m) => m.id === me)?.name}</span>
+              <span className="flex items-center gap-1.5 truncate text-[11px] leading-tight text-label-2">
+                <SyncDot phase={syncStatus.phase} />
+                <span className="truncate">{syncLabel(syncStatus)}</span>
+              </span>
+            </span>
+          </button>
+        ) : (
+          <div className="mx-2 mb-2 flex flex-col">
+            <label className="relative flex h-11 items-center gap-2.5 rounded-[14px] px-2.5 hover:bg-fill-2">
+              <Avatar member={members.find((m) => m.id === me)} size={22} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] leading-tight font-medium">
+                  {members.find((m) => m.id === me)?.name ?? "Who are you?"}
+                </span>
+                <span className="block truncate text-[11px] leading-tight text-label-2">
+                  {me ? "Notes are written as you" : "Choose, so notes have your name"}
+                </span>
+              </span>
+              <Glyph name="chevrons" className="size-3 text-label-2" />
+              <select
+                value={me}
+                onChange={(e) => setMe(e.target.value)}
+                aria-label="You are"
+                className="absolute inset-0 appearance-none opacity-0"
+              >
+                <option value="" disabled>
+                  Who are you?
+                </option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {bridge.cloud ? (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-left text-[12px] text-label-2 hover:bg-fill-2 hover:text-label"
+              >
+                <Glyph name="cloud" className="size-3.5" />
+                {cloud?.problem ? "Team access removed" : "Sync with your team…"}
+              </button>
+            ) : null}
+          </div>
+        )}
       </aside>
 
       {/* ---------------------------------------------------- content */}
@@ -828,7 +940,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
       </div>
 
       {settingsOpen ? (
-        <SettingsSheet status={agentStatus} onChanged={refreshAgent} onClose={() => {
+        <SettingsSheet status={agentStatus} cloud={cloud} sync={syncStatus} members={members} onSyncNow={() => void syncRef.current?.syncNow()} onChanged={refreshAgent} onClose={() => {
           setSettingsOpen(false)
           refreshAgent()
         }} />
@@ -861,6 +973,30 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
 }
 
 /* ---------------------------------------------------------------- sidebar pieces */
+
+/** One short line about how syncing is going. */
+function syncLabel(status: SyncStatus) {
+  switch (status.phase) {
+    case "syncing":
+      return status.message ?? "Syncing…"
+    case "synced":
+      return "Synced with the team"
+    case "offline":
+      return "Offline, changes are kept"
+    case "revoked":
+      return "Team access removed"
+    case "problem":
+      return "Sync needs attention"
+    default:
+      return "Connecting…"
+  }
+}
+const syncDetail = (status: SyncStatus) => status.message ?? syncLabel(status)
+
+function SyncDot({ phase }: { phase: SyncStatus["phase"] }) {
+  const tone = phase === "synced" ? "bg-[#4f9a5e]" : phase === "syncing" || phase === "idle" ? "bg-accent animate-pulse" : "bg-danger"
+  return <span aria-hidden="true" className={`size-[7px] shrink-0 rounded-full ${tone}`} />
+}
 
 function SidebarHeading({ children }: { children: React.ReactNode }) {
   return <h2 className="mt-5 mb-1 px-2.5 text-[11px] font-semibold text-label-2 first:mt-1">{children}</h2>

@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld("studio", {
     status: () => ipcRenderer.invoke("agent:status"),
     setKey: (key) => ipcRenderer.invoke("agent:set-key", key),
     setModel: (id) => ipcRenderer.invoke("agent:set-model", id),
+    shareKey: () => ipcRenderer.invoke("agent:share-key"),
+    unshareKey: () => ipcRenderer.invoke("agent:unshare-key"),
+    onChanged: (handler) => {
+      const listener = (_event, update) => handler(update)
+      ipcRenderer.on("agent:changed", listener)
+      return () => ipcRenderer.removeListener("agent:changed", listener)
+    },
     load: (projectId) => ipcRenderer.invoke("agent:load", projectId),
     send: (request) => ipcRenderer.invoke("agent:send", request),
     pickFiles: () => ipcRenderer.invoke("agent:pick-files"),
@@ -29,6 +36,25 @@ contextBridge.exposeInMainWorld("studio", {
     },
     // a file dropped on the page: where it is on disk
     pathForFile: (file) => webUtils.getPathForFile(file),
+  },
+  cloud: {
+    status: () => ipcRenderer.invoke("cloud:status"),
+    join: (code) => ipcRenderer.invoke("cloud:join", code),
+    leave: () => ipcRenderer.invoke("cloud:leave"),
+    request: (method, path, body) => ipcRenderer.invoke("cloud:request", method, path, body),
+    loadState: () => ipcRenderer.invoke("cloud:state-load"),
+    saveState: (state) => ipcRenderer.invoke("cloud:state-save", state),
+    backup: () => ipcRenderer.invoke("cloud:backup"),
+    members: () => ipcRenderer.invoke("cloud:members"),
+    team: () => ipcRenderer.invoke("cloud:team"),
+    invite: (who) => ipcRenderer.invoke("cloud:invite", who),
+    removeMember: (id) => ipcRenderer.invoke("cloud:remove-member", id),
+    copy: (text) => ipcRenderer.invoke("cloud:copy-link", text),
+    onStatus: (handler) => {
+      const listener = (_event, status) => handler(status)
+      ipcRenderer.on("cloud:status", listener)
+      return () => ipcRenderer.removeListener("cloud:status", listener)
+    },
   },
   onCommand: (handler) => {
     const listener = (_event, command) => handler(command)
