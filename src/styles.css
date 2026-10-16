@@ -23,6 +23,7 @@
   --fill-2: rgba(36, 39, 35, 0.075);
   --fill-3: rgba(36, 39, 35, 0.12);
   --accent: #ee8b46;
+  --select: rgba(238, 139, 70, 0.24); /* a selected row: the accent, thinned out so the text stays in its own colours */
   --accent-ink: #a14b12; /* accent used as text: legible on the window colour */
   --on-accent: #241a12;
   --danger: #c2331f;
@@ -57,6 +58,7 @@
     --fill-2: rgba(255, 255, 255, 0.085);
     --fill-3: rgba(255, 255, 255, 0.13);
     --accent: #f0945a;
+    --select: rgba(240, 148, 90, 0.3);
     --accent-ink: #f6a874;
     --on-accent: #241a12;
     --danger: #ff6a55;
@@ -91,6 +93,7 @@
   --color-fill-2: var(--fill-2);
   --color-fill-3: var(--fill-3);
   --color-accent: var(--accent);
+  --color-select: var(--select);
   --color-accent-ink: var(--accent-ink);
   --color-on-accent: var(--on-accent);
   --color-danger: var(--danger);

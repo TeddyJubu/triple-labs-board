@@ -170,7 +170,7 @@ export function ListView({
         <div className="canvas sticky top-0 z-20 pt-1 pb-1.5">
         <div
           role="row"
-          className={`${grid} glass glass-strong relative mx-2 h-8 rounded-full px-1.5 text-xs text-label-2 [&>*+*]:border-l [&>*+*]:border-sep`}
+          className={`${grid} glass glass-strong relative mx-2 h-8 rounded-full px-1.5 text-xs text-label-2 [--glass-shade:0_0_0_0.5px_var(--sep)] [&>*+*]:border-l [&>*+*]:border-sep`}
         >
           {heading("title", "Title")}
           {showProject ? heading("project", "Project") : null}
@@ -200,8 +200,7 @@ export function ListView({
               const next = nextStep(task)
               const notes = noteCounts[task.id] ?? 0
               const done = task.status === "done"
-              // inside a highlighted row, every colour gives way to the highlight's own
-              const tone = (normal: string) => (strong ? "text-on-accent" : normal)
+              const tone = (normal: string) => normal
               return (
                 <div
                   key={task.id}
@@ -220,7 +219,7 @@ export function ListView({
                   className={[
                     grid,
                     "mx-2 h-8 items-center rounded-[10px] text-[13px]",
-                    strong ? "bg-accent" : selected ? "bg-fill-3" : i % 2 ? "bg-fill" : "",
+                    strong ? "bg-select" : selected ? "bg-fill-3" : i % 2 ? "bg-fill" : "",
                   ].join(" ")}
                 >
                   <div role="gridcell" className="flex min-w-0 items-center gap-2 px-2">
@@ -229,7 +228,7 @@ export function ListView({
                       {task.title || <span className={tone("text-label-3")}>Untitled task</span>}
                     </span>
                     {next === "Blocked" ? (
-                      <span className={`shrink-0 rounded-[4px] px-1 text-[11px] font-medium ${strong ? "bg-black/10" : "bg-danger/12 text-danger"}`}>
+                      <span className={`shrink-0 rounded-[4px] px-1 text-[11px] font-medium bg-danger/12 text-danger`}>
                         Blocked
                       </span>
                     ) : null}
@@ -243,9 +242,7 @@ export function ListView({
                   <div
                     role="gridcell"
                     className={`px-2 capitalize ${
-                      strong
-                        ? ""
-                        : task.priority === "urgent"
+                      task.priority === "urgent"
                           ? "font-medium text-danger"
                           : task.priority === "high"
                             ? "text-accent-ink"
@@ -260,7 +257,7 @@ export function ListView({
                     <Avatar member={owner} size={18} />
                     <span className={`truncate ${owner ? "" : tone("text-label-3")}`}>{owner?.name ?? "Unassigned"}</span>
                   </div>
-                  <div role="gridcell" className={`truncate px-2 ${due.late && !strong ? "text-danger" : due.text ? "" : tone("text-label-3")}`}>
+                  <div role="gridcell" className={`truncate px-2 ${due.late ? "text-danger" : due.text ? "" : tone("text-label-3")}`}>
                     {due.text || "None"}
                   </div>
                   <div role="gridcell" className={`px-2 text-right tabular-nums ${tone("text-label-2")}`}>

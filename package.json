@@ -1,7 +1,7 @@
 {
   "name": "triple-labs-board",
   "productName": "Triple Labs Board",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "The Triple Labs studio board: client projects and dev tasks on paper tickets, synced for the whole team.",
   "author": "Triple Labs <hello@triplelabs.dev>",
   "license": "UNLICENSED",
