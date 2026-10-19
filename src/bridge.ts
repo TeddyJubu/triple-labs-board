@@ -16,6 +16,8 @@ export type Command =
   | { type: "link-credentials" }
   | { type: "settings" }
   | { type: "sync" }
+  | { type: "new-project" }
+  | { type: "edit-project" }
 
 export type View = "board" | "list" | "notes" | "agent"
 
@@ -163,6 +165,13 @@ export interface Alert {
   detail?: string
 }
 
+/** A Mac alert with a choice. The first button is the default; resolves with the index chosen. */
+export interface Confirm extends Alert {
+  buttons: string[]
+  /** The button Escape stands for; the last one unless said otherwise. */
+  cancel?: number
+}
+
 /** What the Mac shell offers the page (see electron/preload.cjs). */
 export interface Bridge {
   platform: string
@@ -179,6 +188,8 @@ export interface Bridge {
   popupMenu?: (items: MenuItem[], at?: { x: number; y: number }) => Promise<string | null>
   /** A native alert sheet on the window. */
   alert?: (alert: Alert) => Promise<void>
+  /** A native alert sheet with buttons; resolves with the index of the one chosen. */
+  confirm?: (confirm: Confirm) => Promise<number>
   /** The project agent; only in the Mac app. */
   agent?: AgentBridge
   /** Team sync; only in the Mac app. */

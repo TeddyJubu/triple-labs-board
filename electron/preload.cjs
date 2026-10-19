@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld("studio", {
   openCredentials: (credentials) => ipcRenderer.invoke("credentials:open", credentials),
   popupMenu: (items, at) => ipcRenderer.invoke("menu:popup", items, at),
   alert: (alert) => ipcRenderer.invoke("alert", alert),
+  confirm: (confirm) => ipcRenderer.invoke("confirm", confirm),
   agent: {
     status: () => ipcRenderer.invoke("agent:status"),
     setKey: (key) => ipcRenderer.invoke("agent:set-key", key),

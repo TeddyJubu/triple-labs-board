@@ -31,7 +31,8 @@ The transcription helper (`native/transcribe.swift`) is built by `npm run build:
 
 ## Board, List and Notes
 
-- **Board** (⌥⌘1) is the paper-ticket kanban. **List** (⌥⌘2) shows the same tasks as a table grouped by status; ↑ and ↓ move the selection, Return edits the title, and a column heading sorts (click again to reverse).
+- **Projects** are the team's own: + beside Projects in the sidebar (or File › New Project…, ⌥⌘N) adds one with a name, client, colour and a short code used for task numbers (AR gives AR-1, AR-2…). The code is set once and never changes, so task numbers people have written down stay right. Right-click a project (or Board › Edit Project…) to rename it, change its colour, link its credentials note, or **archive** it: an archived project leaves the sidebar and All Projects but keeps its tasks, notes and agent, and can be unarchived from the Archived list. Only an empty project can be deleted.
+- **Board** (⌥⌘1) is the paper-ticket kanban. Its Done column shows the last 14 days of finished work; older tasks are in the List and in search. **List** (⌥⌘2) shows the same tasks as a table grouped by status; ↑ and ↓ move the selection, Return edits the title, and a column heading sorts (click again to reverse).
 - **Notes** (⌥⌘3): anyone can leave a note on any ticket (in the ticket's panel, under its fields) or on the project itself (⇧⌘N). Every project's Notes page collects them all, newest first, with a link back to the ticket. Pick who is writing with "As"; the board remembers it. Only the author can delete a note.
 - **Credentials** (⇧⌘K, or the Credentials button on a project): each project links to one shared note in Apple Notes that holds its logins and keys. The board stores only the note's title and, optionally, its iCloud share link, never the passwords. It opens the note in Notes by title, and falls back to the share link on a Mac where the title isn't found. Notes warns if you paste something that looks like a password.
 
@@ -64,8 +65,9 @@ else is editing deletes it. ⌘Z never undoes a teammate's work, only yours.
 code to that person **privately** (a code is that person's key). They open Settings › Team, paste it, and
 choose Join; or they click an invite link, `triplelabs-board://join?code=…`. Removing someone, or choosing New
 Code, cuts off the old access at once. Everyone who joins gets their own token, so a lost Mac can be cut off alone.
-The first person to join an empty team seeds it with their board, so the admin joins first. Joining a team that
-already has a board replaces the Mac's board with the team's, after saving a backup.
+The first person to join an empty team chooses what it starts from: their Mac's board, or an empty one (if the Mac
+only has the sample projects, Start Empty is the default). Joining a team that already has a board replaces the
+Mac's board with the team's, after saving a backup.
 
 **The agent and Claude.** An admin can choose Share With Team in Settings › Project agent. The Anthropic API key
 is then stored encrypted on the server and used on teammates' behalf; no one can read it back, and
@@ -125,7 +127,7 @@ stays well inside Cloudflare's free tier.
 
 - **Dock:** the icon badge shows how many open tasks are overdue.
 - **Saving:** tasks, notes and credential links are saved to `~/Library/Application Support/Triple Labs Board/board.json` after every change (File › Show Board File in Finder), and sent to the team when you are connected. There is no Save command.
-- **Board menu:** Reset to Sample Data asks first, and can be undone.
+- **Board menu:** Edit Project…, credentials, Sync Now, and Reset to Sample Data (only when not connected to a team; it asks first and can be undone).
 - **Security:** sandboxed, context-isolated renderer with a strict Content Security Policy. The page cannot reach Node or the network; links open in your browser.
 
 ## Develop
@@ -142,7 +144,7 @@ npm run typecheck
 ## Build a release on a Mac
 
 ```bash
-npm run dist             # Apple Silicon: release/Triple Labs Board-1.5.1-arm64.dmg and .zip
+npm run dist             # Apple Silicon: release/Triple Labs Board-1.6.0-arm64.dmg and .zip
 npm run dist:universal   # one build for Apple Silicon and Intel Macs
 ```
 

@@ -7,7 +7,7 @@
  * when the connection is back. There is no queue to corrupt.
  */
 
-import type { BoardData } from "./pm-data"
+import { emptyBoard, type BoardData } from "./pm-data"
 import {
   applyOpsToBase,
   assignRanks,
@@ -57,6 +57,11 @@ export interface SyncHost {
   backup: () => Promise<void>
   /** Tasks not to share yet (a brand-new ticket that still has no title). */
   hidden?: () => Set<string>
+  /**
+   * The team has no board yet: should it start from this Mac's board, or empty?
+   * Without an answer, this Mac's board is shared.
+   */
+  seed?: (board: BoardData) => Promise<"local" | "empty">
 }
 
 export type SyncPhase = "idle" | "syncing" | "synced" | "offline" | "revoked" | "problem"
@@ -68,7 +73,7 @@ export interface SyncStatus {
   message?: string
 }
 
-const KINDS = "task,note,credential"
+const KINDS = "project,task,note,credential"
 const KIND_SET = new Set(KINDS.split(","))
 const CHUNK = 300
 
@@ -161,7 +166,14 @@ export class BoardSync {
       this.host.replace(boardFromRemote(all, this.host.get()))
       this.base = updateBase({}, all)
     } else {
-      this.base = {}
+      // the first person to join starts the team's board, from this Mac's board or from nothing
+      const choice = this.host.seed ? await this.host.seed(this.host.get()).catch(() => "local" as const) : "local"
+      if (this.stopped) return false
+      if (choice === "empty") {
+        await this.host.backup().catch(() => {})
+        this.host.replace(emptyBoard())
+      }
+      this.base = updateBase({}, all)
     }
     await this.save()
     return true

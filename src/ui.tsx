@@ -196,7 +196,7 @@ export function ProjectBadge({ project, size = 20 }: { project?: Pick<Project, "
       style={{ width: size, height: size, background: project.color, fontSize: Math.round(size * 0.5) }}
       className="inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white"
     >
-      {project.name[0].toUpperCase()}
+      {(project.name.trim()[0] ?? "?").toUpperCase()}
     </span>
   )
 }

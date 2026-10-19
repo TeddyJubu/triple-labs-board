@@ -85,6 +85,8 @@ export interface TaskBoardProps extends Omit<React.ComponentPropsWithoutRef<"div
   onAdd?: (status: TaskStatus) => void
   /** Shown in an empty column. */
   emptyLabel?: string
+  /** Something under a column's tickets (the Done column's link to older work). */
+  columnFooter?: (status: TaskStatus) => React.ReactNode
 }
 
 /** A place a ticket can lie: a column and a position within it. */
@@ -128,6 +130,7 @@ function TaskBoard({
   onMenu,
   onAdd,
   emptyLabel = "No tasks",
+  columnFooter,
   className,
   ...props
 }: TaskBoardProps) {
@@ -614,6 +617,7 @@ function TaskBoard({
                   carried && carried.status === column.id ? renderCard(carried, column, true) : null,
                 ]}
               </ul>
+              {columnFooter?.(column.id)}
             </section>
           )
         })}

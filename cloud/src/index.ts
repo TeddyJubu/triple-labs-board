@@ -24,7 +24,7 @@ interface Member {
   admin: boolean
 }
 
-const KINDS = new Set(["task", "note", "credential", "agent_item", "agent_message", "agent_brief"])
+const KINDS = new Set(["project", "task", "note", "credential", "agent_item", "agent_message", "agent_brief"])
 const MAX_RECORD_BYTES = 900_000
 const MAX_OPS = 400
 const MAX_FILE_BYTES = 95 * 1024 * 1024
@@ -141,6 +141,15 @@ function checkCredential(data: Record<string, unknown>) {
   return null
 }
 
+/** A project's id is also a folder name for the agent's files, so it stays short and plain. */
+function checkProject(id: string, data: Record<string, unknown>, creating: boolean) {
+  if (!/^[a-z0-9_-]{1,64}$/i.test(id)) return "A project id is letters, digits, - or _."
+  if (creating && (typeof data.name !== "string" || !data.name.trim())) return "A project needs a name."
+  if ("name" in data && (typeof data.name !== "string" || data.name.length > 120)) return "A project name is short text."
+  if ("key" in data && (typeof data.key !== "string" || !/^[A-Z0-9]{1,8}$/.test(data.key))) return "A project code is up to 8 capital letters or digits."
+  return null
+}
+
 function validate(raw: unknown): Op | string {
   if (!isObject(raw)) return "Each change must be an object."
   const { kind, id, op, data } = raw
@@ -152,6 +161,10 @@ function validate(raw: unknown): Op | string {
     if (JSON.stringify(data).length > MAX_RECORD_BYTES) return "That record is too large."
     if (kind === "credential") {
       const problem = checkCredential(data)
+      if (problem) return problem
+    }
+    if (kind === "project") {
+      const problem = checkProject(id, data, op === "create")
       if (problem) return problem
     }
   }

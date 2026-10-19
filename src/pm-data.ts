@@ -1,8 +1,8 @@
 /**
  * Data model and sample data for the Triple Labs studio board.
  *
- * Projects and tasks below are sample data for the demo; the team is the
- * studio's real line-up. Replace `sampleProjects` and `sampleTasks` with your own.
+ * Projects, tasks and notes live in the board (and are shared with the team when it is connected).
+ * The samples below are only what a brand-new Mac starts with; the team is the studio's real line-up.
  */
 
 export type TaskStatus = "backlog" | "todo" | "doing" | "review" | "done"
@@ -23,6 +23,10 @@ export interface Project {
   client: string
   /** Dot colour in the sidebar and filters. */
   color: string
+  /** Finished or paused work: hidden from the sidebar and from All Projects, kept with its tasks and notes. */
+  archived?: boolean
+  /** ISO timestamp; projects are listed in the order they were added. */
+  createdAt?: string
 }
 
 export interface Task {
@@ -42,6 +46,8 @@ export interface Task {
   due?: string
   /** Something outside the team is holding this up. */
   blocked?: boolean
+  /** ISO timestamp of when it was moved to Done; the board shows recent ones, the list shows all. */
+  doneAt?: string
 }
 
 export interface BoardColumn {
@@ -69,11 +75,32 @@ export const team: Member[] = [
 ]
 
 export const sampleProjects: Project[] = [
-  { id: "sup", key: "SUP", name: "Shopify support desk", client: "Cute Things", color: "#EE8B46" },
-  { id: "sig", key: "SIG", name: "Signal research dashboard", client: "Alder Capital", color: "#6E8B74" },
-  { id: "fnd", key: "FND", name: "Startup discovery", client: "Seedline Ventures", color: "#7B6BA8" },
-  { id: "web", key: "WEB", name: "triplelabs.dev", client: "Triple Labs", color: "#B08A3E" },
+  { id: "sup", key: "SUP", name: "Shopify support desk", client: "Cute Things", color: "#EE8B46", createdAt: "2026-01-01T00:00:01.000Z" },
+  { id: "sig", key: "SIG", name: "Signal research dashboard", client: "Alder Capital", color: "#6E8B74", createdAt: "2026-01-01T00:00:02.000Z" },
+  { id: "fnd", key: "FND", name: "Startup discovery", client: "Seedline Ventures", color: "#7B6BA8", createdAt: "2026-01-01T00:00:03.000Z" },
+  { id: "web", key: "WEB", name: "triplelabs.dev", client: "Triple Labs", color: "#B08A3E", createdAt: "2026-01-01T00:00:04.000Z" },
 ]
+
+/** Colours a new project can take; each new one gets the next unused colour. */
+export const projectColors = ["#EE8B46", "#6E8B74", "#7B6BA8", "#B08A3E", "#4F86B8", "#C2566E", "#3E9A8F", "#8C6A4F", "#9A9A3E", "#6B7A99"]
+
+/** A short code for task numbers from a project's name: "Shopify support desk" gives "SSD". */
+export function suggestKey(name: string, taken: Set<string>) {
+  const words = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+  let base = words.length >= 2 ? words.slice(0, 3).map((w) => w[0]).join("") : (words[0] ?? "").slice(0, 3)
+  if (!base) base = "PRJ"
+  if (!taken.has(base)) return base
+  for (let n = 2; n < 100; n++) if (!taken.has(`${base}${n}`)) return `${base}${n}`
+  return `${base}${Date.now() % 1000}`
+}
+
+/** Projects in the order everyone sees them: oldest first. */
+export const sortProjects = (projects: Project[]) =>
+  [...projects].sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "") || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 
 /** A date `days` from today, as YYYY-MM-DD, so the sample deadlines stay current. */
 const inDays = (days: number) => {
@@ -234,6 +261,7 @@ export interface CredentialsLink {
 /** Everything the board saves. */
 export interface BoardData {
   version: 2
+  projects: Project[]
   tasks: Task[]
   notes: Note[]
   credentials: Record<string, CredentialsLink>
@@ -263,17 +291,48 @@ export const sampleNotes = (): Note[] => [
   },
 ]
 
-export const sampleData = (): BoardData => ({ version: 2, tasks: sampleTasks(), notes: sampleNotes(), credentials: {} })
+export const sampleData = (): BoardData => ({
+  version: 2,
+  projects: sampleProjects.map((p) => ({ ...p })),
+  tasks: sampleTasks(),
+  notes: sampleNotes(),
+  credentials: {},
+})
 
-/** Reads whatever was saved: the current format, or the older list of tasks. */
+export const emptyBoard = (): BoardData => ({ version: 2, projects: [], tasks: [], notes: [], credentials: {} })
+
+/**
+ * Reads whatever was saved: the current format, or an older one. Boards saved before projects
+ * could be added get the four projects they were made with.
+ */
 export const toBoardData = (saved: unknown): BoardData | null => {
-  if (Array.isArray(saved)) return { version: 2, tasks: saved as Task[], notes: [], credentials: {} }
+  const withProjects = (data: Omit<BoardData, "projects"> & { projects?: Project[] }): BoardData => {
+    if (Array.isArray(data.projects)) return { ...data, projects: data.projects }
+    const used = new Set([...data.tasks.map((t) => t.projectId), ...data.notes.map((n) => n.projectId)])
+    return { ...data, projects: sampleProjects.filter((p) => used.has(p.id)).map((p) => ({ ...p })) }
+  }
+  if (Array.isArray(saved)) return withProjects({ version: 2, tasks: saved as Task[], notes: [], credentials: {} })
   if (saved && typeof saved === "object" && Array.isArray((saved as BoardData).tasks)) {
     const data = saved as Partial<BoardData>
-    return { version: 2, tasks: data.tasks ?? [], notes: data.notes ?? [], credentials: data.credentials ?? {} }
+    return withProjects({ version: 2, projects: data.projects, tasks: data.tasks ?? [], notes: data.notes ?? [], credentials: data.credentials ?? {} })
   }
   return null
 }
+
+const SAMPLE_TASKS = new Set(Array.from({ length: 14 }, (_, i) => `t${i + 1}`))
+const SAMPLE_NOTES = new Set(["n1", "n2", "n3", "n4"])
+const SAMPLE_PROJECTS = new Set(sampleProjects.map((p) => p.id))
+
+/** True when everything on the board came with the app: nothing the team would want to keep. */
+export const isSampleBoard = (board: BoardData) =>
+  board.tasks.every((t) => SAMPLE_TASKS.has(t.id)) &&
+  board.notes.every((n) => SAMPLE_NOTES.has(n.id)) &&
+  board.projects.every((p) => SAMPLE_PROJECTS.has(p.id)) &&
+  Object.keys(board.credentials).length === 0
+
+/** True when there is nothing on the board at all. */
+export const isEmptyBoard = (board: BoardData) =>
+  !board.tasks.length && !board.notes.length && !board.projects.length && !Object.keys(board.credentials).length
 
 /** "just now", "5 min ago", "3 h ago", "Yesterday", "Oct 9". */
 export const timeAgo = (iso: string) => {

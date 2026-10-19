@@ -8,14 +8,18 @@ import { CredentialsSheet } from "./credentials"
 import { ListView } from "./list-view"
 import { AgentView } from "./agent"
 import { NotesView, TaskNotes, useMe } from "./notes"
+import { ProjectSheet } from "./project-sheet"
 import { SettingsSheet } from "./settings"
 import { TaskBoard } from "./task-board"
 import {
   columns,
   daysUntil,
   priorities,
+  emptyBoard,
+  isEmptyBoard,
+  isSampleBoard,
   sampleData,
-  sampleProjects,
+  sortProjects,
   taskTypes,
   team,
   toBoardData,
@@ -43,7 +47,6 @@ import { Avatar, GlassGroup, Glyph, PopUp, ProjectBadge, PushButton, Segmented, 
  */
 
 export interface StudioBoardProps {
-  projects?: Project[]
   members?: Member[]
   /** Tasks to start from when nothing is saved yet. */
   initialTasks?: Task[]
@@ -66,6 +69,20 @@ const isEditable = (element: Element | null) =>
 
 const capital = (word: string) => word[0].toUpperCase() + word.slice(1)
 
+/** How long a finished task stays in the board's Done column; the list always shows all of them. */
+const DONE_DAYS = 14
+
+/** Moving into Done stamps the date; moving out clears it. */
+const withDoneAt = (before: Task, after: Task): Task => {
+  if (after.status === before.status) return after
+  if (after.status === "done") return { ...after, doneAt: new Date().toISOString() }
+  if (after.doneAt) {
+    const { doneAt: _gone, ...rest } = after
+    return rest
+  }
+  return after
+}
+
 /** Puts a task at the end of a column, as if it had been dropped there. */
 function placeAtEnd(all: Task[], task: Task) {
   const rest = all.filter((t) => t.id !== task.id)
@@ -74,8 +91,8 @@ function placeAtEnd(all: Task[], task: Task) {
   return [...rest.slice(0, at), task, ...rest.slice(at)]
 }
 
-export function StudioBoard({ projects = sampleProjects, members = team, initialTasks }: StudioBoardProps) {
-  const [data, setDataState] = React.useState<BoardData>({ version: 2, tasks: [], notes: [], credentials: {} })
+export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) {
+  const [data, setDataState] = React.useState<BoardData>(emptyBoard)
   // the board is also kept in a ref and updated at once, so that changes from teammates (which arrive
   // from timers) always merge into the very latest board, never into one that is about to change
   const dataRef = React.useRef(data)
@@ -85,6 +102,13 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
     setDataState(value)
   }, [])
   const tasks = data.tasks
+  // every project, and the ones in use (archived projects keep their tasks but leave the sidebar)
+  const allProjects = data.projects
+  const projects = React.useMemo(() => allProjects.filter((p) => !p.archived), [allProjects])
+  const archivedProjects = React.useMemo(() => allProjects.filter((p) => p.archived), [allProjects])
+  const archivedIds = React.useMemo(() => new Set(archivedProjects.map((p) => p.id)), [archivedProjects])
+  const [editingProject, setEditingProject] = React.useState<Project | "new" | null>(null)
+  const [showArchived, setShowArchived] = React.useState(false)
   const [ready, setReady] = React.useState(false)
   const [view, setView] = React.useState<View>("board")
   const [localMe, setMe] = useMe(members)
@@ -184,6 +208,29 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
         loadState: () => link.loadState(),
         saveState: (state) => link.saveState(state),
         backup: () => link.backup(),
+        // the first person to join decides what the team's board starts from
+        seed: async (board) => {
+          if (isEmptyBoard(board)) return "local"
+          const confirm = bridge.confirm
+          if (!confirm) return isSampleBoard(board) ? "empty" : "local"
+          if (isSampleBoard(board)) {
+            const answer = await confirm({
+              message: "Start the team's board empty?",
+              detail:
+                "The team has no board yet, and this Mac only has the sample projects and tasks. Start empty and add your real projects, or share the samples with everyone. This Mac's board is backed up either way.",
+              buttons: ["Start Empty", "Share the Samples"],
+              cancel: 0,
+            })
+            return answer === 1 ? "local" : "empty"
+          }
+          const answer = await confirm({
+            message: "Share this Mac's board with the team?",
+            detail: `The team has no board yet. Start it with this Mac's ${board.projects.length} ${board.projects.length === 1 ? "project" : "projects"} and ${board.tasks.length} ${board.tasks.length === 1 ? "task" : "tasks"}, or start empty. This Mac's board is backed up either way.`,
+            buttons: ["Share This Board", "Start Empty"],
+            cancel: 0,
+          })
+          return answer === 1 ? "empty" : "local"
+        },
         // a brand-new ticket with no title yet stays private until it has one
         hidden: () => {
           const id = draftId.current
@@ -211,7 +258,9 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   React.useEffect(() => syncRef.current?.poke(), [data])
 
   // the Dock icon shows how many open tasks are overdue
-  const overdue = tasks.filter((t) => t.status !== "done" && t.due && daysUntil(t.due) < 0).length
+  const overdue = data.tasks.filter(
+    (t) => t.status !== "done" && t.due && daysUntil(t.due) < 0 && !data.projects.some((p) => p.id === t.projectId && p.archived)
+  ).length
   React.useEffect(() => bridge.setOverdue(overdue), [overdue])
 
   /** Every change goes through here, so ⌘Z can step back through it. */
@@ -257,9 +306,23 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
     })
   }
 
-  const project = projects.find((p) => p.id === projectId)
+  const project = allProjects.find((p) => p.id === projectId)
   const selected = tasks.find((t) => t.id === selectedId)
   React.useEffect(() => bridge.setProjects(projects.map((p) => ({ id: p.id, name: p.name }))), [projects])
+  // switching project or person puts away a task that is no longer showing
+  React.useEffect(() => {
+    const task = selectedId ? dataRef.current.tasks.find((t) => t.id === selectedId) : undefined
+    if (!task || task.id === draftId.current) return
+    const archived = dataRef.current.projects.some((p) => p.id === task.projectId && p.archived)
+    const shown = projectId === "all" ? !archived : task.projectId === projectId
+    const person = memberId === "all" || (memberId === "none" ? !task.assigneeId : task.assigneeId === memberId)
+    if (!shown || !person) setSelectedId(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, memberId])
+  // a project that was deleted (here or by a teammate) stops being the one showing
+  React.useEffect(() => {
+    if (ready && projectId !== "all" && !project) setProjectId("all")
+  }, [ready, projectId, project])
   React.useEffect(() => bridge.setCurrentProject?.(project ? project.id : null), [project])
   React.useEffect(() => {
     document.title = project ? project.name : "Triple Labs Board"
@@ -302,6 +365,8 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   const createTask = (status: TaskStatus = "todo") => {
     discardEmptyDraft()
     const p = project ?? projects[0]
+    // a task belongs to a project: with none yet, the first thing to add is a project
+    if (!p) return setEditingProject("new")
     const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
     const task: Task = {
       id,
@@ -356,9 +421,10 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
         if (!before) return all
         let after: Task = { ...before, ...patch }
         if (patch.projectId && patch.projectId !== before.projectId) {
-          const p = projects.find((x) => x.id === patch.projectId)
+          const p = allProjects.find((x) => x.id === patch.projectId)
           if (p) after = { ...after, key: nextKey(p, all) }
         }
+        after = withDoneAt(before, after)
         if (patch.status && patch.status !== before.status) return placeAtEnd(all, after)
         return all.map((t) => (t.id === id ? after : t))
       },
@@ -382,8 +448,68 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
         const last = rest.map((t) => t.status).lastIndexOf(status)
         at = last >= 0 ? last + 1 : rest.length
       }
-      return [...rest.slice(0, at), { ...task, status }, ...rest.slice(at)]
+      return [...rest.slice(0, at), withDoneAt(task, { ...task, status }), ...rest.slice(at)]
     })
+  }
+
+  /* ------------------------------------------------------------ projects */
+
+  const saveProject = (next: Project) => {
+    const known = allProjects.some((p) => p.id === next.id)
+    change((d) => ({
+      ...d,
+      projects: sortProjects(known ? d.projects.map((p) => (p.id === next.id ? next : p)) : [...d.projects, next]),
+    }))
+    setEditingProject(null)
+    if (!known) {
+      setProjectId(next.id)
+      setMemberId("all")
+    }
+  }
+
+  const archiveProject = (id: string, archived: boolean) => {
+    change((d) => ({
+      ...d,
+      projects: d.projects.map((p) => {
+        if (p.id !== id) return p
+        if (archived) return { ...p, archived: true }
+        const { archived: _was, ...rest } = p
+        return rest
+      }),
+    }))
+    setEditingProject(null)
+    if (archived) {
+      setProjectId("all")
+      setShowArchived(false)
+    } else setProjectId(id)
+  }
+
+  /** Only a project with no tasks and no notes can go; anything else is archived instead. */
+  const deleteProject = (id: string) => {
+    change((d) => {
+      if (d.tasks.some((t) => t.projectId === id) || d.notes.some((n) => n.projectId === id)) return d
+      const credentials = { ...d.credentials }
+      delete credentials[id]
+      return { ...d, projects: d.projects.filter((p) => p.id !== id), credentials }
+    })
+    setEditingProject(null)
+    setProjectId("all")
+  }
+
+  const projectMenu = async (p: Project, at: { x: number; y: number }) => {
+    if (!bridge.popupMenu) return setEditingProject(p)
+    const chosen = await bridge.popupMenu(
+      [
+        { id: "edit", label: "Edit Project…" },
+        { id: "credentials", label: data.credentials[p.id] ? "Open Credentials Note" : "Link Credentials Note…" },
+        { type: "separator" },
+        { id: "archive", label: p.archived ? "Unarchive Project" : "Archive Project" },
+      ],
+      at
+    )
+    if (chosen === "edit") setEditingProject(p)
+    else if (chosen === "credentials") void openCredentials(p)
+    else if (chosen === "archive") archiveProject(p.id, !p.archived)
   }
 
   /* ------------------------------------------------------------ notes and credentials */
@@ -525,7 +651,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
       case "reset":
         setSelectedId(null)
         draftId.current = null
-        change(() => ({ ...sampleData(), credentials: data.credentials }))
+        change(() => sampleData())
         break
       case "view":
         setView(command.view)
@@ -550,13 +676,19 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
       case "project":
         setProjectId(command.id)
         break
+      case "new-project":
+        if (!linking && !settingsOpen) setEditingProject("new")
+        break
+      case "edit-project":
+        if (project && !linking && !settingsOpen) setEditingProject(project)
+        break
     }
   }
   React.useEffect(() => bridge.onCommand((command) => commandRef.current(command)), [])
 
   const keyRef = React.useRef<(event: KeyboardEvent) => void>(() => {})
   keyRef.current = (event) => {
-    if (linking || settingsOpen) return
+    if (linking || settingsOpen || editingProject) return
     const typing = isEditable(document.activeElement)
     // ⌘⌫ deletes the selected task (⌘Z brings it back)
     if (event.metaKey && (event.key === "Backspace" || event.key === "Delete") && !typing) {
@@ -585,7 +717,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
 
   const inScope = tasks.filter(
     (t) =>
-      (projectId === "all" || t.projectId === projectId) &&
+      (projectId === "all" ? !archivedIds.has(t.projectId) : t.projectId === projectId) &&
       (memberId === "all" || (memberId === "none" ? !t.assigneeId : t.assigneeId === memberId))
   )
   const words = query.trim().toLowerCase()
@@ -596,7 +728,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   // notes follow the same project and search filters; the people filter picks the writer
   const visibleNotes = data.notes.filter(
     (n) =>
-      (projectId === "all" || n.projectId === projectId) &&
+      (projectId === "all" ? !archivedIds.has(n.projectId) : n.projectId === projectId) &&
       (memberId === "all" || memberId === "none" || n.authorId === memberId) &&
       (!words || `${n.body} ${n.taskKey ?? ""} ${n.taskTitle ?? ""}`.toLowerCase().includes(words))
   )
@@ -613,7 +745,15 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
   const person = members.find((m) => m.id === memberId)
   const scope = person ? `${person.name}'s tasks` : memberId === "none" ? "Unassigned tasks" : project ? project.client : `${projects.length} projects`
 
-  const openCount = (filter: (t: Task) => boolean) => tasks.filter((t) => t.status !== "done" && filter(t)).length
+  const openCount = (filter: (t: Task) => boolean) =>
+    tasks.filter((t) => t.status !== "done" && !archivedIds.has(t.projectId) && filter(t)).length
+  const projectOpenCount = (id: string) => tasks.filter((t) => t.status !== "done" && t.projectId === id).length
+
+  // the board's Done column keeps the last two weeks; older finished work is in the list (and in search)
+  const doneCutoff = Date.now() - DONE_DAYS * 86_400_000
+  const oldDone = (t: Task) => t.status === "done" && !!t.doneAt && new Date(t.doneAt).getTime() < doneCutoff
+  const onBoard = words ? visible : visible.filter((t) => !oldDone(t))
+  const olderDone = visible.length - onBoard.length
   const showInspector = inspectorOn && !!selected
   const filtered = memberId !== "all" || (!showSidebar && projectId !== "all")
 
@@ -636,7 +776,21 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
         </div>
 
         <nav aria-label="Projects and people" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
-          <SidebarHeading>Projects</SidebarHeading>
+          <SidebarHeading
+            action={
+              <button
+                type="button"
+                onClick={() => setEditingProject("new")}
+                aria-label="New project"
+                title="New Project  ⌥⌘N"
+                className="flex size-5 items-center justify-center rounded-md text-label-2 hover:bg-fill-2 hover:text-label"
+              >
+                <Glyph name="plus" className="size-3.5" />
+              </button>
+            }
+          >
+            Projects
+          </SidebarHeading>
           <ul className="flex flex-col gap-px">
             {[undefined, ...projects].map((p) => {
               const id = p ? p.id : "all"
@@ -645,15 +799,73 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
                   <SidebarRow
                     selected={projectId === id}
                     onClick={() => setProjectId(id)}
+                    onContextMenu={
+                      p
+                        ? (e) => {
+                            e.preventDefault()
+                            void projectMenu(p, { x: e.clientX, y: e.clientY })
+                          }
+                        : undefined
+                    }
                     icon={<ProjectBadge project={p} size={20} />}
                     label={p ? p.name : "All Projects"}
+                    title={p ? `${p.name}${p.client ? `, for ${p.client}` : ""}. Right-click to edit or archive.` : undefined}
                     count={openCount((t) => !p || t.projectId === p.id)}
                     current
                   />
                 </li>
               )
             })}
+            {projects.length === 0 ? (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setEditingProject("new")}
+                  className="flex h-8 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13px] text-label-2 hover:bg-fill hover:text-label"
+                >
+                  <span className="flex size-5 items-center justify-center rounded-full border border-dashed border-label-3">
+                    <Glyph name="plus" className="size-3" />
+                  </span>
+                  Add a project
+                </button>
+              </li>
+            ) : null}
           </ul>
+          {archivedProjects.length ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowArchived((on) => !on)}
+                aria-expanded={showArchived}
+                className="mt-3 flex h-7 items-center gap-1 rounded-md px-2.5 text-left text-[11px] font-semibold text-label-2 hover:text-label"
+              >
+                <Glyph name="chevronDown" className={`size-3 transition-transform ${showArchived ? "" : "-rotate-90"}`} />
+                Archived
+                <span className="font-normal text-label-3 tabular-nums">{archivedProjects.length}</span>
+              </button>
+              {showArchived ? (
+                <ul className="flex flex-col gap-px opacity-80">
+                  {archivedProjects.map((p) => (
+                    <li key={p.id}>
+                      <SidebarRow
+                        selected={projectId === p.id}
+                        onClick={() => setProjectId(p.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          void projectMenu(p, { x: e.clientX, y: e.clientY })
+                        }}
+                        icon={<ProjectBadge project={p} size={20} />}
+                        label={p.name}
+                        title={`${p.name} is archived. Right-click to unarchive.`}
+                        count={projectOpenCount(p.id)}
+                        current
+                      />
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          ) : null}
 
           <SidebarHeading>People</SidebarHeading>
           <ul className="flex flex-col gap-px">
@@ -845,10 +1057,23 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
 
         <div className="flex min-h-0 flex-1">
           <main className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-mac ${showInspector && roomy ? "pr-[356px]" : ""}`}>
-            {view === "board" ? (
+            {ready && allProjects.length === 0 ? (
+              <FirstProject onAdd={() => setEditingProject("new")} />
+            ) : view === "board" ? (
               <TaskBoard
                 className="min-h-0 flex-1 pt-[54px]"
-                tasks={visible}
+                tasks={onBoard}
+                columnFooter={(status) =>
+                  status === "done" && olderDone > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setView("list")}
+                      className="mx-3 mb-3 rounded-[10px] px-2 py-1.5 text-center text-[12px] opacity-70 hover:bg-[#3b2a17]/10 hover:opacity-100 dark:hover:bg-white/10"
+                    >
+                      {olderDone} finished more than {DONE_DAYS} days ago. Show in List
+                    </button>
+                  ) : null
+                }
                 columns={columns}
                 projects={projects}
                 members={members}
@@ -921,7 +1146,7 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
             <Inspector
               key={selected.id}
               task={selected}
-              projects={projects}
+              projects={allProjects.filter((p) => !p.archived || p.id === selected.projectId)}
               members={members}
               notes={data.notes.filter((n) => n.taskId === selected.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt))}
               me={me}
@@ -946,6 +1171,25 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
         }} />
       ) : null}
 
+      {editingProject ? (
+        <ProjectSheet
+          project={editingProject === "new" ? undefined : editingProject}
+          all={allProjects}
+          usage={
+            editingProject === "new"
+              ? undefined
+              : {
+                  tasks: tasks.filter((t) => t.projectId === editingProject.id).length,
+                  notes: data.notes.filter((n) => n.projectId === editingProject.id).length,
+                }
+          }
+          onSave={saveProject}
+          onArchive={editingProject === "new" ? undefined : (archived) => archiveProject(editingProject.id, archived)}
+          onDelete={editingProject === "new" ? undefined : () => deleteProject(editingProject.id)}
+          onClose={() => setEditingProject(null)}
+        />
+      ) : null}
+
       {linking ? (
         <CredentialsSheet
           project={linking}
@@ -968,6 +1212,27 @@ export function StudioBoard({ projects = sampleProjects, members = team, initial
           </PushButton>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/* ---------------------------------------------------------------- the first project */
+
+function FirstProject({ onAdd }: { onAdd: () => void }) {
+  return (
+    <div className="flex flex-1 items-center justify-center p-8 pt-[62px]">
+      <div className="glass glass-strong relative flex max-w-sm flex-col items-center gap-3 rounded-[26px] px-8 py-7 text-center">
+        <span className="flex size-12 items-center justify-center rounded-[14px] bg-fill-2 text-label-2">
+          <Glyph name="plus" className="size-6" />
+        </span>
+        <h2 className="text-[15px] font-semibold">Add your first project</h2>
+        <p className="text-[13px] leading-relaxed text-label-2">
+          A project is a client engagement or a piece of internal work. Its tasks, notes, credentials note and agent all live under it.
+        </p>
+        <PushButton variant="primary" onClick={onAdd}>
+          New Project
+        </PushButton>
+      </div>
     </div>
   )
 }
@@ -998,8 +1263,13 @@ function SyncDot({ phase }: { phase: SyncStatus["phase"] }) {
   return <span aria-hidden="true" className={`size-[7px] shrink-0 rounded-full ${tone}`} />
 }
 
-function SidebarHeading({ children }: { children: React.ReactNode }) {
-  return <h2 className="mt-5 mb-1 px-2.5 text-[11px] font-semibold text-label-2 first:mt-1">{children}</h2>
+function SidebarHeading({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <div className="group/heading mt-5 mb-1 flex h-5 items-center px-2.5 first:mt-1">
+      <h2 className="flex-1 text-[11px] font-semibold text-label-2">{children}</h2>
+      {action}
+    </div>
+  )
 }
 
 function SidebarRow({
@@ -1010,9 +1280,11 @@ function SidebarRow({
   count,
   title,
   current,
+  onContextMenu,
 }: {
   selected: boolean
   onClick: () => void
+  onContextMenu?: (event: React.MouseEvent) => void
   icon: React.ReactNode
   label: string
   count: number
@@ -1024,6 +1296,7 @@ function SidebarRow({
     <button
       type="button"
       onClick={onClick}
+      onContextMenu={onContextMenu}
       title={title}
       aria-current={current && selected ? "page" : undefined}
       aria-pressed={current ? undefined : selected}

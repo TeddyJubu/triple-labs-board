@@ -146,6 +146,7 @@ function buildMenu() {
       submenu: [
         { label: "New Task", accelerator: "CmdOrCtrl+N", click: () => send({ type: "new-task" }) },
         { label: "New Note", accelerator: "Shift+CmdOrCtrl+N", click: () => send({ type: "new-note" }) },
+        { label: "New Project…", accelerator: "Alt+CmdOrCtrl+N", click: () => send({ type: "new-project" }) },
         { type: "separator" },
         { label: "Show Board File in Finder", click: () => shell.showItemInFolder(boardFile()) },
         { type: "separator" },
@@ -207,6 +208,7 @@ function buildMenu() {
           click: () => send({ type: "credentials" }),
         },
         { label: "Link Credentials Note…", enabled: !!currentProject, click: () => send({ type: "link-credentials" }) },
+        { label: "Edit Project…", enabled: !!currentProject, click: () => send({ type: "edit-project" }) },
         { type: "separator" },
         { label: "Sync Now", accelerator: "Alt+CmdOrCtrl+S", enabled: cloud.status().connected, click: () => send({ type: "sync" }) },
         { type: "separator" },
@@ -349,6 +351,22 @@ ipcMain.handle("alert", async (event, alert) => {
     detail: alert?.detail ? String(alert.detail) : undefined,
     buttons: ["OK"],
   })
+})
+
+ipcMain.handle("confirm", async (event, confirm) => {
+  // tests can't press buttons in a native alert; a development build can be told the answer
+  if (!app.isPackaged && process.env.TLB_CONFIRM_ANSWER) return Number(process.env.TLB_CONFIRM_ANSWER)
+  const owner = BrowserWindow.fromWebContents(event.sender)
+  const buttons = Array.isArray(confirm?.buttons) ? confirm.buttons.slice(0, 4).map((b) => String(b)) : ["OK"]
+  const { response } = await dialog.showMessageBox(owner, {
+    type: "question",
+    message: String(confirm?.message ?? ""),
+    detail: confirm?.detail ? String(confirm.detail) : undefined,
+    buttons,
+    defaultId: 0,
+    cancelId: Number.isInteger(confirm?.cancel) && confirm.cancel >= 0 && confirm.cancel < buttons.length ? confirm.cancel : buttons.length - 1,
+  })
+  return response
 })
 
 ipcMain.on("board:overdue", (_event, count) => {
