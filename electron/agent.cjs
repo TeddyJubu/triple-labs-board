@@ -1,11 +1,13 @@
 // The project agent: anything you give it (a note, links, YouTube videos, PDFs, images,
 // documents, recordings) is read, transcribed if it talks, filed as a source, and folded
-// into the project's brief by Claude. It also answers questions about what it has filed.
+// into the project's brief by an AI model: Claude, or any OpenAI-compatible service (see
+// llm-openai.cjs). It also answers questions about what it has filed.
 //
 // Everything runs here in the main process; the page only sends requests and shows results.
 //
 // On disk, in the app's data folder:
-//   anthropic-key.bin                  the API key, encrypted with the Mac's Keychain (safeStorage)
+//   anthropic-key.bin                  the Anthropic API key, encrypted with the Mac's Keychain (safeStorage)
+//   openai-key.bin                     the OpenAI-compatible service's key, encrypted the same way
 //   context/<project>.json             brief, sources and conversation
 //   context/<project>/<source>/<file>  a copy of every file you dropped in
 
@@ -16,6 +18,7 @@ const os = require("node:os")
 const path = require("node:path")
 const crypto = require("node:crypto")
 const { createAgentSync } = require("./agent-sync.cjs")
+const openai = require("./llm-openai.cjs")
 
 // a test server can stand in for Anthropic during development, never in the built app
 const API = (!app.isPackaged && process.env.TLB_ANTHROPIC_BASE) || "https://api.anthropic.com/v1"
@@ -44,6 +47,7 @@ const VIDEO = new Set(["mp4", "mov", "m4v", "webm", "mkv"])
 function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
   const dataDir = () => app.getPath("userData")
   const keyFile = () => path.join(dataDir(), "anthropic-key.bin")
+  const openaiKeyFile = () => path.join(dataDir(), "openai-key.bin")
   const contextDir = () => path.join(dataDir(), "context")
   const safeId = (id) => (typeof id === "string" && /^[a-z0-9_-]{1,64}$/i.test(id) ? id : null)
   const storeFile = (projectId) => path.join(contextDir(), `${projectId}.json`)
@@ -55,21 +59,30 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
   const settings = () => readJSON(settingsFile()) ?? {}
   const model = () => (MODELS.some((m) => m.id === settings().agentModel) ? settings().agentModel : DEFAULT_MODEL)
 
-  function readKey() {
+  function readKey(file = keyFile()) {
     try {
-      const raw = fs.readFileSync(keyFile())
+      const raw = fs.readFileSync(file)
       return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(raw) : raw.toString("utf8")
     } catch {
       return ""
     }
   }
-  function writeKey(key) {
-    if (!key) return fs.rmSync(keyFile(), { force: true })
+  function writeKey(key, file = keyFile()) {
+    if (!key) return fs.rmSync(file, { force: true })
     // on a Mac this is always encrypted with the login Keychain; plain text only on test machines without one
     const data = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(key) : Buffer.from(key, "utf8")
     fs.mkdirSync(dataDir(), { recursive: true })
-    fs.writeFileSync(keyFile(), data, { mode: 0o600 })
+    fs.writeFileSync(file, data, { mode: 0o600 })
   }
+
+  /** Which service this Mac uses when the team hasn't shared one: "anthropic" or "openai" (any compatible API). */
+  const provider = () => (settings().agentProvider === "openai" ? "openai" : "anthropic")
+  const openaiConfig = () => {
+    const saved = settings().openai ?? {}
+    return { preset: typeof saved.preset === "string" ? saved.preset : "openai", baseUrl: saved.baseUrl ?? "", model: saved.model ?? "" }
+  }
+  const pdftextPath = () =>
+    app.isPackaged ? path.join(process.resourcesPath, "bin", "pdftext") : path.join(__dirname, "..", "build", "bin", "pdftext")
 
   /* ------------------------------------------------------------ tools on this Mac */
 
@@ -396,11 +409,37 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
     return parts.reverse().join("\n")
   }
 
-  /** Whose Claude key to use: the team's (through the Worker) if it has been shared, otherwise this Mac's own. */
+  /**
+   * Which model to use and how to reach it: the team's (through the Worker) if an admin shared one,
+   * otherwise this Mac's own choice, Claude or an OpenAI-compatible service.
+   */
   function transport() {
-    if (cloud.teamKeyAvailable()) return { via: "team" }
+    const team = cloud.teamProvider()
+    if (team) {
+      if (team.type === "openai") return { via: "team", type: "openai", model: team.model, where: `the team's model service (${team.host || "shared"})` }
+      return { via: "team", type: "anthropic", where: "Claude" }
+    }
+    if (provider() === "openai") {
+      const config = openaiConfig()
+      if (!config.baseUrl || !config.model) return null
+      const local = openai.normalizeBaseUrl(config.baseUrl).local
+      const key = readKey(openaiKeyFile())
+      if (!key && !local) return null
+      return { via: "own", type: "openai", baseUrl: config.baseUrl, model: config.model, key, where: openai.host(config.baseUrl) }
+    }
     const key = readKey()
-    return key ? { via: "own", key } : null
+    return key ? { via: "own", type: "anthropic", key, where: "Claude" } : null
+  }
+
+  /** The PDF's text, for services that can't read PDF files (PDFKit, through the bundled helper). */
+  async function pdfText(file) {
+    const helper = pdftextPath()
+    if (!fs.existsSync(helper)) return ""
+    try {
+      return (await run(helper, [file], { timeout: 120_000 })).trim()
+    } catch {
+      return ""
+    }
   }
 
   const IDLE_MS = 120_000
@@ -509,6 +548,16 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
   }
 
   async function callClaude(how, project, store, message, materials) {
+    // most OpenAI-compatible services can't read PDF files: send their text instead
+    if (how.type === "openai") {
+      for (const m of materials) {
+        if (m.block?.type !== "document") continue
+        const text = m.path ? await pdfText(m.path) : ""
+        delete m.block
+        if (text) m.text = text
+        else m.note = [m.note, "No text could be read from this PDF (it may be a scan), so only its name was filed."].filter(Boolean).join(" ")
+      }
+    }
     const recent = store.messages
       .slice(-10)
       .map((m) => `${m.role === "user" ? m.authorName || "Team" : "Agent"}: ${m.text}`)
@@ -530,6 +579,25 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
       if (m.block) content.push(m.block)
     })
 
+    if (how.type === "openai") {
+      return openai.askOpenAI({
+        where: how.where,
+        model: how.model,
+        system: systemPrompt(project),
+        content,
+        tool: ORGANIZE_TOOL,
+        idleMs: IDLE_MS,
+        send: (body, signal) =>
+          how.via === "team"
+            ? cloud.open("POST", "/api/llm/chat/completions", body, { "content-type": "application/json" }, signal)
+            : net.fetch(`${how.baseUrl}/chat/completions`, {
+                method: "POST",
+                headers: { "content-type": "application/json", ...(how.key ? { authorization: `Bearer ${how.key}` } : {}) },
+                body,
+                signal,
+              }),
+      })
+    }
     return askClaude(how, {
       model: model(),
       max_tokens: 16000,
@@ -546,13 +614,19 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
     cloud.refreshSoon()
     const key = readKey()
     const team = cloud.status()
+    const openaiKey = readKey(openaiKeyFile())
+    const config = openaiConfig()
     return {
       hasKey: !!key,
       keyHint: key ? key.slice(-4) : "",
       // the team's key, if an admin shared it, is used before this Mac's own
       teamKey: cloud.teamKeyAvailable(),
       teamKeyHint: team.teamKeyHint,
-      ready: !!key || cloud.teamKeyAvailable(),
+      teamProvider: cloud.teamProvider(),
+      ready: !!transport(),
+      provider: provider(),
+      openai: { ...config, hasKey: !!openaiKey, keyHint: openaiKey ? openaiKey.slice(-4) : "", local: config.baseUrl ? !!openai.normalizeBaseUrl(config.baseUrl).local : false },
+      presets: openai.PRESETS,
       model: model(),
       models: MODELS,
       transcription: fs.existsSync(transcriberPath()) && speechOK,
@@ -564,6 +638,15 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
 
   // an admin shares this Mac's key with the team: the Worker keeps it encrypted and Macs never see it again
   ipcMain.handle("agent:share-key", async () => {
+    if (provider() === "openai") {
+      const config = openaiConfig()
+      if (!config.baseUrl || !config.model) return { ok: false, error: "Set up the service and model first, then share it." }
+      if (openai.normalizeBaseUrl(config.baseUrl).local) return { ok: false, error: "A model running on this Mac can't be shared: teammates' Macs can't reach it." }
+      const reply = await cloud.request("PUT", "/api/admin/llm", { baseUrl: config.baseUrl, model: config.model, key: readKey(openaiKeyFile()) })
+      if (!reply.ok) return { ok: false, error: reply.data?.error ?? "Couldn't share it. Are you an admin?" }
+      await cloud.refresh()
+      return { ok: true }
+    }
     const key = readKey()
     if (!key) return { ok: false, error: "Add your own Anthropic API key first, then share it." }
     const reply = await cloud.request("PUT", "/api/admin/anthropic-key", { key })
@@ -594,6 +677,41 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
     }
     writeKey(value)
     return { ok: true }
+  })
+
+  ipcMain.handle("agent:set-provider", (_event, value) => {
+    writeJSON(settingsFile(), { ...settings(), agentProvider: value === "openai" ? "openai" : "anthropic" })
+    return { ok: true }
+  })
+
+  // an OpenAI-compatible service: checked (its model list is fetched with the key) before anything is saved
+  ipcMain.handle("agent:save-openai", async (_event, request) => {
+    const preset = openai.PRESETS.find((p) => p.id === request?.preset)?.id ?? "custom"
+    const checked = openai.normalizeBaseUrl(request?.baseUrl)
+    if (checked.error) return { ok: false, error: checked.error }
+    const model = typeof request?.model === "string" ? request.model.trim().slice(0, 200) : ""
+    const keyGiven = typeof request?.key === "string"
+    const key = keyGiven ? request.key.trim() : readKey(openaiKeyFile())
+    if (!key && !checked.local) return { ok: false, error: "Paste the service's API key." }
+    const listed = await openai.listModels(net.fetch, checked.baseUrl, key)
+    if (listed.status === 401 || listed.status === 403) return { ok: false, error: `${openai.host(checked.baseUrl)} didn't accept this key.` }
+    if (!listed.ok && listed.status === 0) {
+      return { ok: false, error: `Couldn't reach ${openai.host(checked.baseUrl)}${checked.local ? ". Is it running?" : ` (${listed.error ?? "no answer"}).`}` }
+    }
+    if (model && listed.models.length && !listed.models.includes(model)) {
+      return { ok: false, error: `${openai.host(checked.baseUrl)} doesn't list a model called “${model}”.`, models: listed.models }
+    }
+    if (keyGiven) writeKey(key, openaiKeyFile())
+    writeJSON(settingsFile(), { ...settings(), agentProvider: "openai", openai: { preset, baseUrl: checked.baseUrl, model } })
+    return { ok: true, models: listed.models, needsModel: !model }
+  })
+
+  ipcMain.handle("agent:list-models", async (_event, request) => {
+    const checked = openai.normalizeBaseUrl(request?.baseUrl ?? openaiConfig().baseUrl)
+    if (checked.error) return { ok: false, models: [] }
+    const key = typeof request?.key === "string" && request.key.trim() ? request.key.trim() : readKey(openaiKeyFile())
+    const listed = await openai.listModels(net.fetch, checked.baseUrl, key)
+    return { ok: listed.ok, models: listed.models }
   })
 
   ipcMain.handle("agent:set-model", (_event, id) => {
@@ -655,7 +773,7 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
     if (!projectId) return { ok: false, error: "Choose a project first." }
     if (busy.has(projectId)) return { ok: false, error: "Still working on the last message." }
     const how = transport()
-    if (!how) return { ok: false, error: "Add your Anthropic API key in Settings first, or ask an admin to share the team's." }
+    if (!how) return { ok: false, error: "Choose a model in Settings first (Claude or any OpenAI-compatible service), or ask an admin to share the team's." }
     const text = typeof request.text === "string" ? request.text.trim().slice(0, 50_000) : ""
     const files = (Array.isArray(request.files) ? request.files : []).filter((f) => typeof f === "string" && fs.existsSync(f) && fs.statSync(f).isFile()).slice(0, 12)
     if (!text && !files.length) return { ok: false, error: "Nothing to send." }

@@ -74,8 +74,14 @@ export interface AgentStatus {
   /** The team has shared a Claude key (it is used first). */
   teamKey: boolean
   teamKeyHint: string
-  /** Either key is available, so the agent can work. */
+  /** Which service the team's shared key is for, when one is shared. */
+  teamProvider?: { type: "anthropic" | "openai"; model: string; host: string } | null
+  /** A model is set up (the team's or this Mac's own), so the agent can work. */
   ready: boolean
+  /** This Mac's own choice: Claude, or any OpenAI-compatible service. */
+  provider?: "anthropic" | "openai"
+  openai?: { preset: string; baseUrl: string; model: string; hasKey: boolean; keyHint: string; local: boolean }
+  presets?: OpenAIPreset[]
   model: string
   models: { id: string; name: string; note: string }[]
   transcription: boolean
@@ -85,10 +91,23 @@ export interface AgentStatus {
   encrypted: boolean
 }
 
+export interface OpenAIPreset {
+  id: string
+  name: string
+  baseUrl: string
+  keyHint: string
+  model: string
+  local?: boolean
+}
+
 export interface AgentBridge {
   status: () => Promise<AgentStatus>
   setKey: (key: string) => Promise<{ ok: boolean; error?: string }>
   setModel: (id: string) => Promise<void>
+  setProvider: (provider: "anthropic" | "openai") => Promise<{ ok: boolean }>
+  /** Checks the service (its model list, with the key) and saves it; key undefined keeps the saved one. */
+  saveOpenAI: (request: { preset: string; baseUrl: string; model: string; key?: string }) => Promise<{ ok: boolean; error?: string; models?: string[]; needsModel?: boolean }>
+  listModels: (request?: { baseUrl?: string; key?: string }) => Promise<{ ok: boolean; models: string[] }>
   /** Admins: share this Mac's key with the team (kept encrypted on the server). */
   shareKey: () => Promise<{ ok: boolean; error?: string }>
   unshareKey: () => Promise<{ ok: boolean; error?: string }>

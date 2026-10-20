@@ -21,6 +21,16 @@ export interface Env {
   ANTHROPIC_BASE?: string
   /** New teams one network address may create per day (default 10). */
   SIGNUPS_PER_DAY?: string
+  /** "1" lets a team share a model served over http on this machine (tests only). */
+  ALLOW_LOCAL_LLM?: string
+}
+
+/** Which model service a team shares. The sealed key itself is kept in the `anthropic_key` setting. */
+interface SharedLlm {
+  type: "anthropic" | "openai"
+  /** OpenAI-compatible only: e.g. https://api.openai.com/v1 */
+  baseUrl?: string
+  model?: string
 }
 
 interface Member {
@@ -103,6 +113,35 @@ async function teamKey(env: Env, team: string) {
   } catch {
     return null
   }
+}
+
+async function sharedLlm(env: Env, team: string): Promise<SharedLlm> {
+  const row = await env.DB.prepare("SELECT v FROM settings WHERE team_id = ?1 AND k = 'llm'").bind(team).first<{ v: string }>()
+  if (!row) return { type: "anthropic" }
+  try {
+    const value = JSON.parse(row.v) as SharedLlm
+    return value.type === "openai" ? value : { type: "anthropic" }
+  } catch {
+    return { type: "anthropic" }
+  }
+}
+
+const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|\[.*\])$/i
+
+/** A shared OpenAI-compatible service must be reachable from here: https on a public host. */
+function checkBaseUrl(env: Env, raw: unknown) {
+  if (typeof raw !== "string" || raw.length > 300) return null
+  let url: URL
+  try {
+    url = new URL(raw.trim())
+  } catch {
+    return null
+  }
+  const local = env.ALLOW_LOCAL_LLM === "1"
+  if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return null
+  if (!local && PRIVATE_HOST.test(url.hostname)) return null
+  if (url.username || url.password || url.search || url.hash) return null
+  return url.origin + url.pathname.replace(/\/+$/, "")
 }
 
 /* ------------------------------------------------------------ who is asking */
@@ -409,6 +448,9 @@ async function files(request: Request, env: Env, me: Member, parts: string[]) {
 async function claude(request: Request, env: Env, me: Member) {
   const key = await teamKey(env, me.team)
   if (!key) return json({ type: "error", error: { type: "invalid_request_error", message: "The team hasn't shared a Claude key yet." } }, 409)
+  if ((await sharedLlm(env, me.team)).type !== "anthropic") {
+    return json({ type: "error", error: { type: "invalid_request_error", message: "The team shares a different model service now. Open Settings to refresh." } }, 409)
+  }
   const length = Number(request.headers.get("content-length") ?? 0)
   if (length > 100 * 1024 * 1024) return json({ type: "error", error: { type: "request_too_large", message: "That request is too large." } }, 413)
   const upstream = await fetch(`${env.ANTHROPIC_BASE ?? "https://api.anthropic.com"}/v1/messages`, {
@@ -417,6 +459,26 @@ async function claude(request: Request, env: Env, me: Member) {
     body: request.body,
   })
   // the answer streams straight back; the key never leaves this Worker
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+  })
+}
+
+/** An OpenAI-compatible chat completion through the team's shared service and key. */
+async function llm(request: Request, env: Env, me: Member) {
+  const shared = await sharedLlm(env, me.team)
+  const key = await teamKey(env, me.team)
+  if (shared.type !== "openai" || !shared.baseUrl || key === null) {
+    return json({ error: { message: "The team hasn't shared an OpenAI-compatible model.", type: "not_shared" } }, 409)
+  }
+  const length = Number(request.headers.get("content-length") ?? 0)
+  if (length > 100 * 1024 * 1024) return json({ error: { message: "That request is too large.", type: "request_too_large" } }, 413)
+  const upstream = await fetch(`${shared.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+    body: request.body,
+  })
   return new Response(upstream.body, {
     status: upstream.status,
     headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
@@ -551,11 +613,14 @@ export default {
 
       if (path === "/api/me" && request.method === "GET") {
         const row = await env.DB.prepare("SELECT v FROM settings WHERE team_id = ?1 AND k = 'anthropic_key_hint'").bind(me.team).first<{ v: string }>()
+        const shared = row ? await sharedLlm(env, me.team) : null
         return json({
           member: { id: me.id, name: me.name, admin: me.admin },
           team: { id: me.team, name: await teamName(env, me.team) },
           teamKey: !!row,
           teamKeyHint: me.admin ? row?.v ?? "" : undefined,
+          // which service the shared key is for (never the key): Claude, or an OpenAI-compatible model
+          teamProvider: shared ? { type: shared.type, model: shared.model ?? "", host: shared.baseUrl ? new URL(shared.baseUrl).host : "" } : null,
           serverTime: new Date().toISOString(),
         })
       }
@@ -571,6 +636,7 @@ export default {
       if (path.startsWith("/api/files/")) return files(request, env, me, path.slice("/api/files/".length).split("/"))
 
       if (path === "/api/claude/messages" && request.method === "POST") return claude(request, env, me)
+      if (path === "/api/llm/chat/completions" && request.method === "POST") return llm(request, env, me)
 
       if (path.startsWith("/api/admin/")) {
         if (!me.admin) return fail(403, "Only an admin can do that.")
@@ -617,11 +683,35 @@ export default {
               me.team,
               key.slice(-4)
             ),
+            env.DB.prepare("DELETE FROM settings WHERE team_id = ?1 AND k = 'llm'").bind(me.team),
+          ])
+          return json({ ok: true })
+        }
+        // an OpenAI-compatible service (OpenAI, OpenRouter, Groq, Mistral…) shared with the team
+        if (path === "/api/admin/llm" && request.method === "PUT") {
+          const body = (await request.json().catch(() => null)) as { baseUrl?: unknown; model?: unknown; key?: unknown } | null
+          const baseUrl = checkBaseUrl(env, body?.baseUrl)
+          if (!baseUrl) return fail(400, "A shared service needs an https address on the internet (a model running on one Mac can't be shared).")
+          const model = typeof body?.model === "string" ? body.model.trim().slice(0, 200) : ""
+          if (!model) return fail(400, "Say which model to use.")
+          const key = typeof body?.key === "string" ? body.key.trim() : ""
+          if (key.length > 1000) return fail(400, "That key is too long.")
+          const llmSetting: SharedLlm = { type: "openai", baseUrl, model }
+          await env.DB.batch([
+            env.DB.prepare("INSERT INTO settings (team_id, k, v) VALUES (?1, 'anthropic_key', ?2) ON CONFLICT (team_id, k) DO UPDATE SET v = excluded.v").bind(
+              me.team,
+              await sealKey(env, key)
+            ),
+            env.DB.prepare("INSERT INTO settings (team_id, k, v) VALUES (?1, 'anthropic_key_hint', ?2) ON CONFLICT (team_id, k) DO UPDATE SET v = excluded.v").bind(
+              me.team,
+              key ? key.slice(-4) : "none"
+            ),
+            env.DB.prepare("INSERT INTO settings (team_id, k, v) VALUES (?1, 'llm', ?2) ON CONFLICT (team_id, k) DO UPDATE SET v = excluded.v").bind(me.team, JSON.stringify(llmSetting)),
           ])
           return json({ ok: true })
         }
         if (path === "/api/admin/anthropic-key" && request.method === "DELETE") {
-          await env.DB.prepare("DELETE FROM settings WHERE team_id = ?1 AND k IN ('anthropic_key', 'anthropic_key_hint')").bind(me.team).run()
+          await env.DB.prepare("DELETE FROM settings WHERE team_id = ?1 AND k IN ('anthropic_key', 'anthropic_key_hint', 'llm')").bind(me.team).run()
           return json({ ok: true })
         }
       }

@@ -78,7 +78,7 @@ export function SettingsSheet({ status, cloud, sync, members, me, onMe, onSavePe
         aria-labelledby="settings-title"
         onSubmit={(e) => {
           e.preventDefault()
-          if (key.trim()) void save(key)
+          if (key.trim() && (status?.provider ?? "anthropic") === "anthropic") void save(key)
           else onClose()
         }}
         className="glass glass-strong relative flex max-h-[calc(100dvh-12vh)] w-[520px] max-w-[calc(100%-2rem)] flex-col gap-5 overflow-y-auto rounded-[26px] p-6 animate-[sheet_380ms_var(--ease-glass)]"
@@ -97,86 +97,132 @@ export function SettingsSheet({ status, cloud, sync, members, me, onMe, onSavePe
           </span>
           <div>
             <h3 className="text-[15px] font-bold">Project agent</h3>
-            <p className="text-xs text-label-2">Claude reads and organizes what you give each project.</p>
+            <p className="text-xs text-label-2">An AI model reads and organizes what you give each project: Claude, or any OpenAI-compatible service.</p>
           </div>
         </div>
 
-        <div className="flex flex-col gap-2">
-          {status?.teamKey ? (
-            <div className="flex items-center gap-2 rounded-[12px] bg-glass-inset px-3 py-2 text-[13px] shadow-control">
-              <Glyph name="people" className="size-4 text-accent-ink" />
-              <span className="flex-1">
-                Using the team's Claude key{cloud?.member?.admin && status.teamKeyHint ? <>, ending in <span className="font-mono">{status.teamKeyHint}</span></> : ""}
-              </span>
-              {cloud?.member?.admin ? (
-                <PushButton size="small" variant="destructive" type="button" disabled={!!sharing} onClick={() => void share(false)}>
-                  {sharing || "Stop Sharing"}
-                </PushButton>
+        {status?.teamKey ? (
+          <div className="flex items-center gap-2 rounded-[12px] bg-glass-inset px-3 py-2 text-[13px] shadow-control">
+            <Glyph name="people" className="size-4 text-accent-ink" />
+            <span className="min-w-0 flex-1">
+              {status.teamProvider?.type === "openai" ? (
+                <>
+                  Using the team's model, <span className="font-medium">{status.teamProvider.model}</span>
+                  {status.teamProvider.host ? <span className="text-label-2"> on {status.teamProvider.host}</span> : null}
+                </>
+              ) : (
+                <>Using the team's Claude key</>
+              )}
+              {cloud?.member?.admin && status.teamKeyHint && status.teamKeyHint !== "none" ? (
+                <span className="text-label-2">
+                  , ending in <span className="font-mono">{status.teamKeyHint}</span>
+                </span>
               ) : null}
-            </div>
-          ) : null}
-
-          <label htmlFor="api-key" className="text-[13px] font-medium">
-            {status?.teamKey ? "Your own Anthropic API key (optional)" : "Anthropic API key"}
-          </label>
-          {status?.hasKey ? (
-            <div className="flex items-center gap-2 rounded-[12px] bg-glass-inset px-3 py-2 text-[13px] shadow-control">
-              <Glyph name="key" className="size-4 text-accent-ink" />
-              <span className="flex-1">
-                Saved{status.encrypted ? " in your Keychain" : ""}, ending in <span className="font-mono">{status.keyHint}</span>
-              </span>
-              {teamOn && cloud?.member?.admin && !status.teamKey ? (
-                <PushButton size="small" type="button" disabled={!!sharing} onClick={() => void share(true)}>
-                  {sharing || "Share With Team"}
-                </PushButton>
-              ) : null}
-              <PushButton size="small" variant="destructive" type="button" onClick={() => void save("")}>
-                Remove
+            </span>
+            {cloud?.member?.admin ? (
+              <PushButton size="small" variant="destructive" type="button" disabled={!!sharing} onClick={() => void share(false)}>
+                {sharing || "Stop Sharing"}
               </PushButton>
-            </div>
-          ) : null}
-          <input
-            id="api-key"
-            ref={keyRef}
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            placeholder={status?.hasKey ? "Paste a new key to replace it" : "sk-ant-…"}
-            className={`${textField} font-mono`}
-          />
-          {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
-          <p className="text-xs leading-relaxed text-label-2">
-            Create one at{" "}
-            <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer" className="text-accent-ink underline underline-offset-2">
-              console.anthropic.com
-            </a>
-            . It is checked with Anthropic, then encrypted by your Mac. Usage is billed to that account.
-            {cloud?.member?.admin && !status?.teamKey && teamOn ? " Admins can share a key with the whole team, so nobody else needs one." : ""}
-          </p>
-        </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="flex items-center justify-between gap-3">
-          <label htmlFor="agent-model" className="text-[13px] font-medium">
-            Model
-          </label>
-          <PopUp
-            id="agent-model"
-            value={status?.model ?? ""}
-            onChange={async (e) => {
-              await bridge.agent?.setModel(e.target.value)
-              onChanged()
-            }}
-            className="w-64"
-          >
-            {status?.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.note})
-              </option>
+          <span className="text-[13px] font-medium">{status?.teamKey ? "Your own model (used if the team stops sharing)" : "Model service"}</span>
+          <div role="radiogroup" aria-label="Model service" className="flex rounded-full bg-fill-2 p-0.5 text-[12px]">
+            {(
+              [
+                ["anthropic", "Claude"],
+                ["openai", "OpenAI-compatible"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={(status?.provider ?? "anthropic") === value}
+                onClick={async () => {
+                  setError("")
+                  await bridge.agent?.setProvider(value)
+                  onChanged()
+                }}
+                className={`h-6 rounded-full px-3 font-medium transition-colors ${(status?.provider ?? "anthropic") === value ? "bg-glass-inset text-label shadow-control" : "text-label-2 hover:text-label"}`}
+              >
+                {label}
+              </button>
             ))}
-          </PopUp>
+          </div>
         </div>
+
+        {(status?.provider ?? "anthropic") === "openai" ? (
+          <OpenAISection status={status} canShare={teamOn && !!cloud?.member?.admin && !status?.teamKey} sharing={sharing} onShare={() => void share(true)} onChanged={onChanged} />
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="api-key" className="text-[13px] font-medium">
+                Anthropic API key
+              </label>
+              {status?.hasKey ? (
+                <div className="flex items-center gap-2 rounded-[12px] bg-glass-inset px-3 py-2 text-[13px] shadow-control">
+                  <Glyph name="key" className="size-4 text-accent-ink" />
+                  <span className="flex-1">
+                    Saved{status.encrypted ? " in your Keychain" : ""}, ending in <span className="font-mono">{status.keyHint}</span>
+                  </span>
+                  {teamOn && cloud?.member?.admin && !status.teamKey ? (
+                    <PushButton size="small" type="button" disabled={!!sharing} onClick={() => void share(true)}>
+                      {sharing || "Share With Team"}
+                    </PushButton>
+                  ) : null}
+                  <PushButton size="small" variant="destructive" type="button" onClick={() => void save("")}>
+                    Remove
+                  </PushButton>
+                </div>
+              ) : null}
+              <input
+                id="api-key"
+                ref={keyRef}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                placeholder={status?.hasKey ? "Paste a new key to replace it" : "sk-ant-…"}
+                className={`${textField} font-mono`}
+              />
+              {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
+              <p className="text-xs leading-relaxed text-label-2">
+                Create one at{" "}
+                <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer" className="text-accent-ink underline underline-offset-2">
+                  console.anthropic.com
+                </a>
+                . It is checked with Anthropic, then encrypted by your Mac. Usage is billed to that account.
+                {cloud?.member?.admin && !status?.teamKey && teamOn ? " Admins can share a key with the whole team, so nobody else needs one." : ""}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="agent-model" className="text-[13px] font-medium">
+                Claude model
+              </label>
+              <PopUp
+                id="agent-model"
+                value={status?.model ?? ""}
+                onChange={async (e) => {
+                  await bridge.agent?.setModel(e.target.value)
+                  onChanged()
+                }}
+                className="w-64"
+              >
+                {status?.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.note})
+                  </option>
+                ))}
+              </PopUp>
+            </div>
+          </>
+        )}
+        {error && (status?.provider ?? "anthropic") === "openai" ? <p role="alert" className="text-xs text-danger">{error}</p> : null}
 
         <ul className="flex flex-col gap-1.5 rounded-[14px] bg-glass-inset p-3 text-xs shadow-control">
           <Capability on={!!status?.transcription} label="Videos and recordings are transcribed on this Mac" off="Transcribing videos and recordings needs macOS 26 or later" />
@@ -192,13 +238,162 @@ export function SettingsSheet({ status, cloud, sync, members, me, onMe, onSavePe
           <PushButton type="button" onClick={onClose}>
             Done
           </PushButton>
-          {key.trim() ? (
+          {key.trim() && (status?.provider ?? "anthropic") === "anthropic" ? (
             <PushButton type="submit" variant="primary" disabled={saving}>
               {saving ? "Checking…" : "Save Key"}
             </PushButton>
           ) : null}
         </div>
       </form>
+    </div>
+  )
+}
+
+/* ---------------------------------------------------------------- any OpenAI-compatible service */
+
+function OpenAISection({
+  status,
+  canShare,
+  sharing,
+  onShare,
+  onChanged,
+}: {
+  status: AgentStatus | null
+  canShare: boolean
+  sharing: string
+  onShare: () => void
+  onChanged: () => void
+}) {
+  const presets = status?.presets ?? []
+  const saved = status?.openai
+  const [preset, setPreset] = React.useState(saved?.preset ?? "openai")
+  const [baseUrl, setBaseUrl] = React.useState(saved?.baseUrl || presets.find((p) => p.id === (saved?.preset ?? "openai"))?.baseUrl || "")
+  const [model, setModel] = React.useState(saved?.model ?? "")
+  const [key, setKey] = React.useState("")
+  const [models, setModels] = React.useState<string[]>([])
+  const [busy, setBusy] = React.useState(false)
+  const [message, setMessage] = React.useState<{ ok: boolean; text: string } | null>(null)
+  const chosen = presets.find((p) => p.id === preset)
+  const local = !!chosen?.local || /^http:\/\/(localhost|127\.)/i.test(baseUrl)
+  const savedHere = !!saved?.baseUrl && saved.baseUrl === baseUrl.replace(/\/+$/, "") && saved.model === model && !key
+
+  // the saved service's models, as suggestions
+  React.useEffect(() => {
+    if (!saved?.baseUrl || !bridge.agent) return
+    void bridge.agent.listModels().then((r) => setModels(r.models))
+  }, [saved?.baseUrl])
+
+  const pick = (id: string) => {
+    setPreset(id)
+    setMessage(null)
+    const next = presets.find((p) => p.id === id)
+    if (next && next.id !== "custom") setBaseUrl(next.baseUrl)
+    if (next?.model) setModel(next.model)
+    setModels([])
+  }
+
+  const check = async () => {
+    if (!bridge.agent) return
+    setBusy(true)
+    setMessage(null)
+    // an empty key field keeps the saved key
+    const reply = await bridge.agent.saveOpenAI({ preset, baseUrl, model, ...(key.trim() ? { key: key.trim() } : {}) })
+    setBusy(false)
+    if (reply.models?.length) setModels(reply.models)
+    if (!reply.ok) return setMessage({ ok: false, text: reply.error ?? "That didn't work." })
+    setKey("")
+    setMessage(
+      reply.needsModel
+        ? { ok: false, text: reply.models?.length ? "Connected. Now choose a model from the list and save again." : "Connected. Type the model's name and save again." }
+        : { ok: true, text: "Connected and saved. The agent will use this model." }
+    )
+    onChanged()
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2">
+        <label htmlFor="oa-preset" className="text-right text-[13px]">
+          Service:
+        </label>
+        <PopUp id="oa-preset" value={preset} onChange={(e) => pick(e.target.value)}>
+          {presets.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </PopUp>
+
+        <label htmlFor="oa-base" className="text-right text-[13px]">
+          Address:
+        </label>
+        <input
+          id="oa-base"
+          value={baseUrl}
+          onChange={(e) => {
+            setBaseUrl(e.target.value)
+            setPreset(presets.find((p) => p.baseUrl === e.target.value.trim().replace(/\/+$/, ""))?.id ?? "custom")
+          }}
+          spellCheck={false}
+          placeholder="https://api.example.com/v1"
+          className={`${textField} font-mono text-[12px]`}
+        />
+
+        <label htmlFor="oa-key" className="text-right text-[13px]">
+          API key:
+        </label>
+        <input
+          id="oa-key"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={saved?.hasKey ? `Saved, ending in ${saved.keyHint}. Paste to replace` : local ? "Not needed for a model on this Mac" : chosen?.keyHint || "Paste the service's key"}
+          className={`${textField} font-mono`}
+        />
+
+        <label htmlFor="oa-model" className="text-right text-[13px]">
+          Model:
+        </label>
+        <div className="flex gap-2">
+          <input
+            id="oa-model"
+            list="oa-models"
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            spellCheck={false}
+            placeholder={models.length ? "Choose or type a model" : "e.g. the model's id from the service"}
+            className={`${textField} flex-1 font-mono text-[12px]`}
+          />
+          <datalist id="oa-models">
+            {models.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 pl-[76px]">
+        <PushButton type="button" variant={savedHere ? "default" : "primary"} disabled={busy || !baseUrl.trim()} onClick={() => void check()}>
+          {busy ? "Checking…" : savedHere ? "Check Again" : "Check & Save"}
+        </PushButton>
+        {canShare && saved?.baseUrl && saved.model && !saved.local ? (
+          <PushButton type="button" disabled={!!sharing} onClick={onShare} title="Teammates use this service and key through the team server, without seeing the key">
+            {sharing || "Share With Team"}
+          </PushButton>
+        ) : null}
+      </div>
+      {message ? (
+        <p role={message.ok ? "status" : "alert"} className={`pl-[76px] text-xs ${message.ok ? "text-label-2" : "text-danger"}`}>
+          {message.text}
+        </p>
+      ) : null}
+      <p className="text-xs leading-relaxed text-label-2">
+        Works with any service that speaks the OpenAI chat API, including models on your own Mac through Ollama or LM Studio. Pick a model that
+        supports function calling or JSON output for the best results, and one that can see images if you drop in screenshots. PDFs are sent
+        as text. The key is encrypted by your Mac.
+      </p>
     </div>
   )
 }

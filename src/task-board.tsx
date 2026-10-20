@@ -580,7 +580,7 @@ function TaskBoard({
                     aria-label={`New task in ${column.label}`}
                     title={`New task in ${column.label}`}
                     className={[
-                      "ml-auto flex size-6 items-center justify-center rounded-md opacity-0 transition-opacity group-hover/column:opacity-100 focus-visible:opacity-100",
+                      "ml-auto flex size-6 items-center justify-center rounded-md opacity-55 transition-opacity group-hover/column:opacity-100 hover:opacity-100 focus-visible:opacity-100",
                       "hover:bg-[#3b2a17]/10 dark:hover:bg-white/10",
                     ].join(" ")}
                   >
@@ -593,7 +593,22 @@ function TaskBoard({
 
               <ul className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-3 pt-1.5 pb-4 max-md:px-2">
                 {rows.length === 0 ? (
-                  <li className="m-auto pb-10 text-[13px] opacity-60">{emptyLabel}</li>
+                  onAdd && emptyLabel === "No tasks" ? (
+                    <li className="flex flex-col">
+                      <button
+                        type="button"
+                        onClick={() => onAdd(column.id)}
+                        className="flex h-16 items-center justify-center gap-1.5 rounded-[12px] border-[1.5px] border-dashed border-current/25 text-[13px] font-medium opacity-70 transition-opacity hover:opacity-100"
+                      >
+                        <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                          <path d="M10 4.5v11M4.5 10h11" />
+                        </svg>
+                        New task
+                      </button>
+                    </li>
+                  ) : (
+                    <li className="m-auto pb-10 text-[13px] opacity-60">{emptyLabel}</li>
+                  )
                 ) : null}
                 {/* One keyed list, so React keeps each ticket's element when it changes role.
                     The carried ticket stays in the page, invisible, in the column it came from: a finger's

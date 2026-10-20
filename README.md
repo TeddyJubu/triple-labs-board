@@ -29,7 +29,12 @@ Every project has an agent. Give it anything about the project and it files it a
 - **Ask it things** too: “what did the client decide about refunds?” It answers from what it has filed and names the source.
 - When context implies work, it **suggests tasks**; Add puts them in the project's backlog.
 
-Setup: Triple Labs Board › Settings… (⌘,), paste an Anthropic API key from console.anthropic.com. It is checked with Anthropic, then stored encrypted by the Mac's Keychain; the page never sees it. Choose Sonnet 5.5 (faster) or Opus 5.5 (most thorough). Passwords and keys are never copied into the brief.
+Setup: Triple Labs Board › Settings… (⌘,) › Project agent, then pick a **model service**:
+
+- **Claude:** paste an Anthropic API key from console.anthropic.com and choose Sonnet 5.5 (faster) or Opus 5.5 (most thorough).
+- **OpenAI-compatible:** any service that speaks the OpenAI chat API. Pick one from the list (OpenAI, OpenRouter, Google Gemini, Groq, Mistral, DeepSeek, Together AI, xAI, Ollama or LM Studio on this Mac) or enter another address, paste its key (not needed on this Mac), choose a model from the list it offers, then Check & Save. The agent asks for a function call first and falls back to JSON output for models without one; images are dropped for models that can't see them; PDFs are sent as text read by the Mac's PDFKit (`native/pdftext.swift`).
+
+Keys are checked, then stored encrypted by the Mac's Keychain; the page never sees them. An admin can **Share With Team** either kind (a model on one Mac can't be shared); teammates then use it through the team server without ever seeing the key. Passwords and keys are never copied into the brief.
 
 With a team connected, the briefs, sources and conversations (and the files dropped in) are shared with everyone. Without one, each Mac keeps its own in `~/Library/Application Support/Triple Labs Board/context/`, including a copy of every file dropped in. Only one person at a time can add to a project's agent; the others see "Someone else is adding to this project" until it finishes.
 
@@ -81,8 +86,9 @@ field, so two people editing different parts of the same ticket never overwrite 
 changes only that ticket. Offline, nothing is lost. If two people change the *same* field at the same moment,
 the later one wins. ⌘Z never undoes a teammate's work, only yours.
 
-**The agent and Claude.** An admin can choose Share With Team in Settings › Project agent. The Anthropic API key
-is then stored encrypted on the server and used only for that team; no one can read it back.
+**The agent's model.** An admin can choose Share With Team in Settings › Project agent, for Claude or an OpenAI-compatible
+service. The key is then stored encrypted on the server and used only for that team (`/api/claude/messages` or
+`/api/llm/chat/completions`); no one can read it back.
 
 **Limits.** 50 people per team, 95 MB per file, 5 GB of files per team, 10 new teams per network address a day.
 
@@ -148,7 +154,7 @@ npm run typecheck
 ## Build a release on a Mac
 
 ```bash
-npm run dist             # Apple Silicon: release/Triple Labs Board-2.0.0-arm64.dmg and .zip (outside the App Store)
+npm run dist             # Apple Silicon: release/Triple Labs Board-2.1.0-arm64.dmg and .zip (outside the App Store)
 npm run dist:universal   # one build for Apple Silicon and Intel Macs
 npm run dist:mas         # the Mac App Store package (sandboxed, universal); see docs/APP_STORE.md
 npm run dist:mas-dev     # the same, signed for testing the sandboxed app on your own Mac

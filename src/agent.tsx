@@ -11,7 +11,7 @@ import { Avatar, Glyph, ProjectBadge, PushButton, type SymbolName } from "./ui"
  * left, what the agent has made of it all: the project brief and every source it filed.
  *
  * The work happens in the Mac shell (electron/agent.cjs): files are read there, speech
- * is transcribed on the Mac, and Claude organizes. The API key never reaches this page.
+ * is transcribed on the Mac, and the chosen AI model (Claude or an OpenAI-compatible one) organizes. The API key never reaches this page.
  */
 
 const KIND: Record<SourceKind, { symbol: SymbolName; label: string; tint: string }> = {
@@ -260,7 +260,7 @@ function ProjectAgent({
           <span className="min-w-0 flex-1">
             <span className="block text-[13px] leading-tight font-semibold">Agent</span>
             <span className="block truncate text-[11px] leading-tight text-label-2">
-              {status?.models.find((m) => m.id === status.model)?.name ?? "Claude"}
+              {modelName(status)}
               {status?.transcription ? ", transcribes on this Mac" : ""}
             </span>
           </span>
@@ -286,9 +286,9 @@ function ProjectAgent({
           {!ready ? (
             <div className="m-auto flex max-w-[280px] flex-col items-center gap-2 text-center">
               <Glyph name="sparkles" className="size-8 text-accent" />
-              <p className="text-[13px] font-semibold">Connect Claude to start</p>
+              <p className="text-[13px] font-semibold">Choose a model to start</p>
               <p className="text-xs leading-relaxed text-label-2">
-                The agent uses the team's Claude key if an admin has shared one, otherwise your own Anthropic API key, kept encrypted in this Mac's Keychain.
+                The agent uses the team's model if an admin has shared one. Otherwise pick your own in Settings: Claude, or any OpenAI-compatible service (OpenAI, OpenRouter, Groq, a model on this Mac through Ollama…). Keys stay encrypted in this Mac's Keychain.
               </p>
               <PushButton variant="primary" size="small" onClick={onOpenSettings}>
                 Open Settings…
@@ -365,7 +365,7 @@ function ProjectAgent({
               }}
               rows={1}
               aria-label="Message the agent"
-              placeholder={ready ? "Add context, paste a link, or ask…" : "Connect Claude to start"}
+              placeholder={ready ? "Add context, paste a link, or ask…" : "Choose a model in Settings to start"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[13px] leading-[1.45] text-label outline-none [field-sizing:content] disabled:opacity-50"
             />
             <div className="flex items-center gap-1 px-2 pb-2">
@@ -571,4 +571,12 @@ function ChatMessage({
       <span className="text-[11px] text-label-3">{timeAgo(message.createdAt)}</span>
     </div>
   )
+}
+
+/** The model the agent is using, in a few words. */
+function modelName(status: AgentStatus | null) {
+  if (!status) return "Agent"
+  if (status.teamKey && status.teamProvider) return status.teamProvider.type === "openai" ? status.teamProvider.model || "Team model" : "Claude (team)"
+  if (status.provider === "openai") return status.openai?.model || "Model"
+  return status.models.find((m) => m.id === status.model)?.name ?? "Claude"
 }

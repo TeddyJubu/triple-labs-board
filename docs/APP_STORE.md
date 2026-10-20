@@ -36,7 +36,7 @@ covers the account setup, the build and upload, and everything App Store Connect
 ```bash
 npm install --include=dev
 npm run dist:mas-dev   # optional: a sandboxed build to try on this Mac (release/mas-dev-universal/)
-npm run dist:mas       # release/mas-universal/Triple Labs Board-2.0.0-universal.pkg
+npm run dist:mas       # release/mas-universal/Triple Labs Board-2.1.0-universal.pkg
 ```
 
 Upload the `.pkg` with **Transporter** (free on the Mac App Store): sign in with your Apple ID and drag the
@@ -61,7 +61,8 @@ bundle ID `dev.triplelabs.board`, SKU `triplelabs-board-mac`.
 - Copyright: `2026 Triple Labs`
 
 **Pricing:** Free (or a price tier). The app has no in-app purchases. The agent uses each customer's own
-Anthropic API key, which is allowed because it's an optional service the customer already pays for directly.
+AI provider key (Claude or any OpenAI-compatible service), which is allowed because it's an optional service
+the customer already pays for directly.
 
 **Description**
 
@@ -73,7 +74,7 @@ Anthropic API key, which is allowed because it's an optional service the custome
 > • Board and list views, filters, search, due dates, priorities and owners
 > • Notes on tickets and projects, collected on each project's Notes page
 > • Credentials stay in Apple Notes: link each project to a shared, locked note, and the board never stores a password
-> • Project agent: drop in notes, links, PDFs, screenshots, documents and recordings, and Claude files them and keeps a living project brief (bring your own Anthropic API key)
+> • Project agent: drop in notes, links, PDFs, screenshots, documents and recordings, and AI files them and keeps a living project brief. Bring your own key for Claude or any OpenAI-compatible service (OpenAI, OpenRouter, Gemini, Groq, Mistral, DeepSeek…), or run a model on your Mac with Ollama or LM Studio
 > • Recordings and videos are transcribed on your Mac
 > • Team sync: start a team in seconds, invite people with a private code, and everyone's board stays in step, even offline
 > • Designed for macOS, with Liquid Glass, light and dark appearance, and keyboard shortcuts for everything
@@ -84,7 +85,7 @@ Anthropic API key, which is allowed because it's an optional service the custome
 
 **Promotional text (optional):** `New: start a team right from the app, and let the project agent keep every client's brief up to date.`
 
-**What's new (2.0.0):** `First App Store release.`
+**What's new (2.1.0):** `First App Store release. The project agent works with Claude or any OpenAI-compatible model service, including models on your own Mac.`
 
 ## 4. App Privacy answers
 
@@ -112,7 +113,7 @@ client data appears.
 >
 > Account deletion: Settings › Team › Delete My Account (or Delete Team, for admins).
 >
-> The project agent (the sparkle icon, ⌥⌘4) is optional and uses the customer's own Anthropic API key (Settings › Project agent). [If you want reviewers to try it, add: "A test key is: sk-ant-…" — create a separate key with a low spending limit and revoke it after review.]
+> The project agent (the sparkle icon, ⌥⌘4) is optional and uses the customer's own AI provider: Claude or any OpenAI-compatible service, set up in Settings › Project agent. [If you want reviewers to try it, add: "A test key is: sk-ant-…" — create a separate key with a low spending limit and revoke it after review.]
 >
 > Credentials: the app links each project to a note in Apple Notes by its iCloud share link and never stores passwords.
 

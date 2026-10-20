@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld("studio", {
     status: () => ipcRenderer.invoke("agent:status"),
     setKey: (key) => ipcRenderer.invoke("agent:set-key", key),
     setModel: (id) => ipcRenderer.invoke("agent:set-model", id),
+    setProvider: (provider) => ipcRenderer.invoke("agent:set-provider", provider),
+    saveOpenAI: (request) => ipcRenderer.invoke("agent:save-openai", request),
+    listModels: (request) => ipcRenderer.invoke("agent:list-models", request),
     shareKey: () => ipcRenderer.invoke("agent:share-key"),
     unshareKey: () => ipcRenderer.invoke("agent:unshare-key"),
     onChanged: (handler) => {

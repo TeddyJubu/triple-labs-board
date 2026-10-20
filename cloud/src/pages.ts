@@ -48,8 +48,8 @@ export const PRIVACY = shell(
 </ul>
 <p>This content is visible to the people on your team and is used only to sync it between their Macs. We don't sell it, share it with advertisers, or use it to train models.</p>
 
-<h2>The project agent and Claude</h2>
-<p>The agent is optional. When you send it something, that material and the project's brief are sent to Anthropic's API to be organized, using an API key you provide. If a team admin shares a key with the team, it is stored encrypted on our service and used only to forward your team's agent requests; no one can read it back. Anthropic's handling of API data is described in its own privacy policy. Videos and recordings are transcribed on your Mac by macOS speech recognition.</p>
+<h2>The project agent and AI providers</h2>
+<p>The agent is optional. When you send it something, that material and the project's brief are sent to the AI service you choose to be organized: Anthropic's Claude, or any OpenAI-compatible service you set up (such as OpenAI, OpenRouter or Groq), using an API key you provide. It can also be a model running on your own Mac (through Ollama or LM Studio), in which case nothing leaves your Mac. If a team admin shares a service and key with the team, the key is stored encrypted on our service and used only to forward your team's agent requests to that service; no one can read it back. Each provider's handling of API data is described in its own privacy policy. Videos and recordings are transcribed on your Mac by macOS speech recognition.</p>
 
 <h2>Passwords and credentials</h2>
 <p>The app never stores passwords. Credentials stay in Apple Notes; the board keeps only which note to open.</p>
@@ -83,7 +83,7 @@ export const SUPPORT = shell(
 <ul>
   <li><strong>On your own:</strong> open the app, add a project, and start adding tasks with ⌘N.</li>
   <li><strong>With your team:</strong> Settings (⌘,) › Team › Create a Team. Add your teammates under People, then choose Copy Invite beside each name and send it to them privately. They paste it into Settings › Team › Join.</li>
-  <li><strong>The project agent:</strong> add an Anthropic API key in Settings › Project agent (from console.anthropic.com). An admin can share one key with the whole team.</li>
+  <li><strong>The project agent:</strong> in Settings › Project agent, choose Claude (with an Anthropic API key) or any OpenAI-compatible service: OpenAI, OpenRouter, Google Gemini, Groq, Mistral, DeepSeek, Together, xAI, or a model on your Mac through Ollama or LM Studio. An admin can share one service and key with the whole team.</li>
 </ul>
 
 <h2>Common questions</h2>

@@ -1067,18 +1067,21 @@ export function StudioBoard({ initialTasks }: StudioBoardProps) {
               <Glyph name="key" className="size-[18px]" />
             </ToolbarButton>
           ) : null}
-          <ToolbarButton
-            onClick={() => {
-              if (view === "notes") composerRef.current?.focus()
-              else if (view === "agent") agentComposerRef.current?.focus()
-              else createTask()
-            }}
-            aria-label={view === "notes" ? "New note" : view === "agent" ? "Message the agent" : "New task"}
-            title={view === "notes" ? "New Note  ⇧⌘N" : view === "agent" ? "Message the agent" : "New Task  ⌘N"}
-          >
-            <Glyph name="plus" className="size-[18px]" />
-          </ToolbarButton>
           </GlassGroup>
+
+          {/* the one thing everybody does all day: always in reach, in the accent colour */}
+          {view !== "agent" ? (
+            <button
+              type="button"
+              onClick={() => (view === "notes" ? composerRef.current?.focus() : createTask())}
+              title={view === "notes" ? "New Note  ⇧⌘N" : "New Task  ⌘N"}
+              className="no-drag flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-accent pr-4 pl-3 text-[13px] font-semibold text-on-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_0_0_0.5px_rgba(120,60,10,0.3),0_4px_14px_rgba(200,100,30,0.35)] transition-[filter,transform] duration-150 ease-glass hover:brightness-[1.06] active:scale-[0.96]"
+            >
+              <Glyph name="plus" className="size-[17px]" />
+              <span className="max-[1080px]:sr-only">{view === "notes" ? "New Note" : "New Task"}</span>
+              <kbd className="ml-0.5 font-sans text-[11px] font-medium opacity-60 max-[1280px]:hidden">{view === "notes" ? "⇧⌘N" : "⌘N"}</kbd>
+            </button>
+          ) : null}
 
           <label className="glass no-drag relative flex h-9 items-center rounded-full">
             <span className="sr-only">Search</span>

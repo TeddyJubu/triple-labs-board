@@ -1,7 +1,7 @@
 {
   "name": "triple-labs-board",
   "productName": "Triple Labs Board",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Projects and tasks on paper tickets, team sync, and an agent that keeps each project's brief.",
   "author": "Triple Labs <hello@triplelabs.dev>",
   "license": "UNLICENSED",
@@ -69,6 +69,10 @@
           "to": "bin/transcribe"
         },
         {
+          "from": "build/bin/pdftext",
+          "to": "bin/pdftext"
+        },
+        {
           "from": "build/PrivacyInfo.xcprivacy",
           "to": "PrivacyInfo.xcprivacy"
         }
@@ -85,7 +89,7 @@
         ]
       }
     ],
-    "buildVersion": "1",
+    "buildVersion": "2",
     "mas": {
       "entitlements": "build/entitlements.mas.plist",
       "entitlementsInherit": "build/entitlements.mas.inherit.plist",

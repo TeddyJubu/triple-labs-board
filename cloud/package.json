@@ -5,7 +5,7 @@
   "description": "Sync backend for Triple Labs Board: a Cloudflare Worker with D1 and R2.",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --local --port 8787 --local-upstream 127.0.0.1:8787",
     "typecheck": "tsc -p .",
     "deploy": "wrangler deploy",
     "db:local": "wrangler d1 migrations apply triple-labs-board --local",

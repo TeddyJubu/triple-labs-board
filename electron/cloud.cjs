@@ -25,7 +25,7 @@ function createCloud({ readJSON, writeJSON }) {
   /* ------------------------------------------------------------ who we are connected as */
 
   let config = null // { server, token, member: {id, name, admin}, team: {id, name} }
-  let info = { teamKey: false, teamKeyHint: "" } // from /api/me
+  let info = { teamKey: false, teamKeyHint: "", teamProvider: null } // from /api/me
   let problem = "" // e.g. "revoked"
   let timer = null
   const listeners = new Set()
@@ -58,6 +58,8 @@ function createCloud({ readJSON, writeJSON }) {
     team: config?.team ?? null,
     teamKey: !!config && info.teamKey,
     teamKeyHint: info.teamKeyHint ?? "",
+    // which service the shared key is for: { type: "anthropic" | "openai", model, host }
+    teamProvider: config && info.teamKey ? info.teamProvider ?? { type: "anthropic", model: "", host: "" } : null,
     problem,
   })
 
@@ -128,11 +130,16 @@ function createCloud({ readJSON, writeJSON }) {
     lastRefresh = Date.now()
     const reply = await request("GET", "/api/me")
     if (reply.ok) {
-      const next = { teamKey: !!reply.data.teamKey, teamKeyHint: reply.data.teamKeyHint ?? "" }
+      const next = { teamKey: !!reply.data.teamKey, teamKeyHint: reply.data.teamKeyHint ?? "", teamProvider: reply.data.teamProvider ?? null }
       const member = { id: reply.data.member.id, name: reply.data.member.name, admin: !!reply.data.member.admin }
       const team = reply.data.team ? { id: String(reply.data.team.id), name: String(reply.data.team.name ?? "") } : null
       const known = JSON.stringify(member) === JSON.stringify(config.member) && JSON.stringify(team) === JSON.stringify(config.team ?? null)
-      const changed = next.teamKey !== info.teamKey || next.teamKeyHint !== info.teamKeyHint || problem || !known
+      const changed =
+        next.teamKey !== info.teamKey ||
+        next.teamKeyHint !== info.teamKeyHint ||
+        JSON.stringify(next.teamProvider) !== JSON.stringify(info.teamProvider) ||
+        problem ||
+        !known
       info = next
       problem = ""
       if (!known) {
@@ -206,7 +213,7 @@ function createCloud({ readJSON, writeJSON }) {
     // a new identity starts its sync from scratch
     for (const file of syncFiles()) fs.rmSync(file, { force: true })
     config = { server: next.server, token: next.token, member, team }
-    info = { teamKey: !!reply.data.teamKey, teamKeyHint: reply.data.teamKeyHint ?? "" }
+    info = { teamKey: !!reply.data.teamKey, teamKeyHint: reply.data.teamKeyHint ?? "", teamProvider: reply.data.teamProvider ?? null }
     problem = ""
     saveConfig(config)
     startPolling()
@@ -238,7 +245,7 @@ function createCloud({ readJSON, writeJSON }) {
 
   function leave() {
     config = null
-    info = { teamKey: false, teamKeyHint: "" }
+    info = { teamKey: false, teamKeyHint: "", teamProvider: null }
     problem = ""
     fs.rmSync(configFile(), { force: true })
     for (const file of syncFiles()) fs.rmSync(file, { force: true })
@@ -410,6 +417,7 @@ function createCloud({ readJSON, writeJSON }) {
     server: () => config?.server ?? "",
     me: () => config?.member ?? null,
     teamKeyAvailable: () => !!config && info.teamKey && !problem,
+    teamProvider: () => (config && info.teamKey && !problem ? info.teamProvider ?? { type: "anthropic", model: "", host: "" } : null),
     onStatus: (fn) => {
       listeners.add(fn)
       return () => listeners.delete(fn)
