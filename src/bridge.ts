@@ -80,6 +80,8 @@ export interface AgentStatus {
   models: { id: string; name: string; note: string }[]
   transcription: boolean
   youtube: boolean
+  /** The Mac App Store build (sandboxed: no Homebrew tools, Notes opened by link). */
+  mas?: boolean
   encrypted: boolean
 }
 
@@ -121,6 +123,7 @@ export interface CloudStatus {
   server: string
   host: string
   member: CloudMember | null
+  team: { id: string; name: string } | null
   /** An admin has shared a Claude key with the team. */
   teamKey: boolean
   teamKeyHint: string
@@ -140,6 +143,14 @@ export interface CloudBridge {
   status: () => Promise<CloudStatus>
   join: (code: string) => Promise<{ ok: boolean; error?: string; status?: CloudStatus }>
   leave: () => Promise<CloudStatus>
+  /** Starts a new team (this person is its admin) and joins it. */
+  create: (request: { team: string; name: string; id: string }) => Promise<{ ok: boolean; error?: string; status?: CloudStatus }>
+  /** Deletes this person's account on the server, then disconnects. */
+  deleteMe: () => Promise<{ ok: boolean; error?: string; teamDeleted?: boolean }>
+  /** Admins: deletes the team and everything it stored, then disconnects. */
+  deleteTeam: () => Promise<{ ok: boolean; error?: string }>
+  renameTeam: (name: string) => Promise<{ ok: boolean; error?: string }>
+  setAdmin: (id: string, admin: boolean) => Promise<{ ok: boolean; error?: string }>
   /** Only the sync routes are allowed; the token never leaves the Mac app. */
   request: (method: "GET" | "POST", path: string, body?: unknown) => Promise<{ ok: boolean; status: number; data: any; offline?: boolean }> // eslint-disable-line @typescript-eslint/no-explicit-any
   loadState: () => Promise<any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -175,6 +186,8 @@ export interface Confirm extends Alert {
 /** What the Mac shell offers the page (see electron/preload.cjs). */
 export interface Bridge {
   platform: string
+  /** About this build: the App Store one is sandboxed. */
+  info?: { mas: boolean; version: string }
   load: () => Promise<unknown>
   save: (data: BoardData) => Promise<void> | void
   /** Shows the project's credentials note in Apple Notes. */

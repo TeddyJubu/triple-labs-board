@@ -9,7 +9,7 @@
  * field-by-field merge. Two people editing different fields of one task never lose each other's work.
  */
 
-import { sortProjects, type BoardData, type CredentialsLink, type Note, type Project, type Task } from "./pm-data"
+import { sortProjects, type BoardData, type CredentialsLink, type Member, type Note, type Project, type Task } from "./pm-data"
 
 export type Data = Record<string, unknown>
 
@@ -130,6 +130,7 @@ export const baseRank = (base: Base) => (id: string) => {
 export function boardToRecords(board: BoardData, ranks: Map<string, number>, hidden?: Set<string>): Map<string, Data> {
   const out = new Map<string, Data>()
   for (const project of board.projects ?? []) out.set(keyOf("project", project.id), clean({ ...project }))
+  for (const person of board.people ?? []) out.set(keyOf("person", person.id), clean({ ...person }))
   for (const task of board.tasks) if (!hidden?.has(task.id)) out.set(keyOf("task", task.id), clean({ ...task, rank: ranks.get(task.id) }))
   for (const note of board.notes) out.set(keyOf("note", note.id), clean({ ...note }))
   for (const [projectId, link] of Object.entries(board.credentials)) out.set(keyOf("credential", projectId), clean({ ...link }))
@@ -184,6 +185,10 @@ export function applyOpsToBase(base: Base, ops: Op[]): Base {
   return next
 }
 
+/** People in the order everyone sees them: by name. */
+export const sortPeople = (people: Member[]) =>
+  [...people].sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+
 /* ------------------------------------------------------------ merging what arrived */
 
 /**
@@ -229,6 +234,8 @@ export function mergeRemote(board: BoardData, changes: Remote[], before: Base): 
   const credentials: Record<string, CredentialsLink> = { ...board.credentials }
   const projects = new Map<string, Project>((board.projects ?? []).map((p) => [p.id, p]))
   let projectsChanged = false
+  const people = new Map<string, Member>((board.people ?? []).map((p) => [p.id, p]))
+  let peopleChanged = false
   let changed = false
 
   for (const change of changes) {
@@ -279,6 +286,20 @@ export function mergeRemote(board: BoardData, changes: Remote[], before: Base): 
         projects.set(change.id, merged as unknown as Project)
         changed = projectsChanged = true
       }
+    } else if (change.kind === "person") {
+      const current = people.get(change.id)
+      const merged = mergeRecord(current ? clean({ ...current }) : undefined, known, change)
+      if (!merged) {
+        if (current) {
+          people.delete(change.id)
+          changed = peopleChanged = true
+        }
+        continue
+      }
+      if (!current || !deepEqual(merged, current)) {
+        people.set(change.id, merged as unknown as Member)
+        changed = peopleChanged = true
+      }
     } else if (change.kind === "credential") {
       const current = credentials[change.id]
       const merged = mergeRecord(current ? clean({ ...current }) : undefined, known, change)
@@ -310,6 +331,7 @@ export function mergeRemote(board: BoardData, changes: Remote[], before: Base): 
   return {
     ...board,
     projects: projectsChanged ? sortProjects([...projects.values()]) : board.projects,
+    people: peopleChanged ? sortPeople([...people.values()]) : board.people,
     tasks: sameOrder ? board.tasks : ordered,
     notes: sortedNotes,
     credentials,
@@ -318,7 +340,7 @@ export function mergeRemote(board: BoardData, changes: Remote[], before: Base): 
 
 /** A board built entirely from the server's records (joining a team that already has data). */
 export function boardFromRemote(records: Remote[], like: BoardData): BoardData {
-  const empty: BoardData = { ...like, projects: [], tasks: [], notes: [], credentials: {} }
+  const empty: BoardData = { ...like, projects: [], people: [], tasks: [], notes: [], credentials: {} }
   return mergeRemote(
     empty,
     records.filter((r) => !r.deleted),

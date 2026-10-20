@@ -73,7 +73,7 @@ export interface SyncStatus {
   message?: string
 }
 
-const KINDS = "project,task,note,credential"
+const KINDS = "project,person,task,note,credential"
 const KIND_SET = new Set(KINDS.split(","))
 const CHUNK = 300
 

@@ -81,7 +81,10 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
     "/bin",
   ]
   const env = { ...process.env, PATH: [...searchPath, process.env.PATH ?? ""].join(":") }
-  const which = (name) => searchPath.map((dir) => path.join(dir, name)).find((p) => fs.existsSync(p)) ?? null
+  // the App Store build is sandboxed: tools installed with Homebrew are out of its reach
+  const which = (name) => (process.mas ? null : searchPath.map((dir) => path.join(dir, name)).find((p) => fs.existsSync(p)) ?? null)
+  // the helper uses macOS 26's speech transcriber (Darwin 25)
+  const speechOK = process.platform === "darwin" && Number(require("node:os").release().split(".")[0]) >= 25
   const transcriberPath = () =>
     app.isPackaged
       ? path.join(process.resourcesPath, "bin", "transcribe")
@@ -102,13 +105,14 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
   async function transcribe(file, progress) {
     const helper = transcriberPath()
     if (!fs.existsSync(helper)) throw new Error("On-device transcription isn't available in this build.")
+    if (!speechOK) throw new Error("Transcribing on this Mac needs macOS 26 or later.")
     let input = file
     let temporary = null
     const ext = path.extname(file).slice(1).toLowerCase()
     // formats AVFoundation can't open go through ffmpeg first, when it is installed
     if (["webm", "mkv", "ogg", "opus", "flac"].includes(ext)) {
       const ffmpeg = which("ffmpeg")
-      if (!ffmpeg) throw new Error(`.${ext} files need ffmpeg to transcribe (brew install ffmpeg).`)
+      if (!ffmpeg) throw new Error(process.mas ? `.${ext} files can't be transcribed in this version. Save it as .m4a, .mp3, .wav, .mov or .mp4 and drop it in again.` : `.${ext} files need ffmpeg to transcribe (brew install ffmpeg).`)
       temporary = path.join(os.tmpdir(), `${newId("a")}.m4a`)
       progress("Converting the audio")
       await run(ffmpeg, ["-y", "-loglevel", "error", "-i", file, "-vn", "-c:a", "aac", temporary])
@@ -222,7 +226,7 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
     const ytdlp = which("yt-dlp")
     if (!ytdlp) {
       const page = await readWebPage(url, progress)
-      return { ...page, kind: "video", note: "Install yt-dlp (brew install yt-dlp) so YouTube videos can be transcribed." }
+      return { ...page, kind: "video", note: process.mas ? "Filed from the video's page (title and description). To include what's said, drop in a recording of it." : "Install yt-dlp (brew install yt-dlp) so YouTube videos can be transcribed." }
     }
     progress("Looking up the video")
     const info = JSON.parse(await run(ytdlp, ["-J", "--skip-download", "--no-playlist", url], { timeout: 90_000 }))
@@ -365,7 +369,7 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
 
   function systemPrompt(project) {
     return [
-      `You are the project agent for Triple Labs, a small software studio (triplelabs.dev).`,
+      `You are the project agent for ${cloud.status().team?.name ? `the team “${cloud.status().team.name}”` : "a small team"}, working inside their project board.`,
       `This is the project "${project.name}"${project.client ? ` for the client ${project.client}` : ""}.`,
       `The team drops context here: notes, links, videos, PDFs, screenshots, documents. Your job is to keep it organized so anyone can catch up in minutes.`,
       ``,
@@ -551,8 +555,9 @@ function setupAgent({ readJSON, writeJSON, settingsFile, cloud }) {
       ready: !!key || cloud.teamKeyAvailable(),
       model: model(),
       models: MODELS,
-      transcription: fs.existsSync(transcriberPath()),
+      transcription: fs.existsSync(transcriberPath()) && speechOK,
       youtube: !!which("yt-dlp"),
+      mas: process.mas === true,
       encrypted: safeStorage.isEncryptionAvailable(),
     }
   })

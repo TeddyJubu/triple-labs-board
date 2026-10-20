@@ -9,6 +9,7 @@ import { ListView } from "./list-view"
 import { AgentView } from "./agent"
 import { NotesView, TaskNotes, useMe } from "./notes"
 import { ProjectSheet } from "./project-sheet"
+import { Welcome } from "./welcome"
 import { SettingsSheet } from "./settings"
 import { TaskBoard } from "./task-board"
 import {
@@ -21,7 +22,6 @@ import {
   sampleData,
   sortProjects,
   taskTypes,
-  team,
   toBoardData,
   toISODate,
   type BoardData,
@@ -47,7 +47,6 @@ import { Avatar, GlassGroup, Glyph, PopUp, ProjectBadge, PushButton, Segmented, 
  */
 
 export interface StudioBoardProps {
-  members?: Member[]
   /** Tasks to start from when nothing is saved yet. */
   initialTasks?: Task[]
 }
@@ -91,7 +90,7 @@ function placeAtEnd(all: Task[], task: Task) {
   return [...rest.slice(0, at), task, ...rest.slice(at)]
 }
 
-export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) {
+export function StudioBoard({ initialTasks }: StudioBoardProps) {
   const [data, setDataState] = React.useState<BoardData>(emptyBoard)
   // the board is also kept in a ref and updated at once, so that changes from teammates (which arrive
   // from timers) always merge into the very latest board, never into one that is about to change
@@ -102,6 +101,8 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
     setDataState(value)
   }, [])
   const tasks = data.tasks
+  // the people on the team: assignees, note authors, and who gets an invite
+  const members = data.people
   // every project, and the ones in use (archived projects keep their tasks but leave the sidebar)
   const allProjects = data.projects
   const projects = React.useMemo(() => allProjects.filter((p) => !p.archived), [allProjects])
@@ -161,10 +162,11 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
       .load()
       .then((saved) => {
         if (cancelled) return
-        const start = sampleData()
-        setData(toBoardData(saved) ?? (initialTasks ? { ...start, tasks: initialTasks } : start))
+        // a brand-new Mac starts empty; the welcome sheet asks who you are and whether to see samples
+        const start = initialTasks ? { ...sampleData(), tasks: initialTasks } : emptyBoard()
+        setData(toBoardData(saved) ?? start)
       })
-      .catch(() => !cancelled && setData(sampleData()))
+      .catch(() => !cancelled && setData(emptyBoard()))
       .finally(() => !cancelled && setReady(true))
     return () => {
       cancelled = true
@@ -256,6 +258,15 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
   }, [ready, teamKey])
   // a moment after anything changes here, it goes to the team
   React.useEffect(() => syncRef.current?.poke(), [data])
+  // whoever this Mac is signed in as is always one of the team's people
+  const memberId_ = teamOn ? cloud?.member?.id : undefined
+  React.useEffect(() => {
+    const member = cloud?.member
+    if (!memberId_ || !member || syncStatus.phase !== "synced") return
+    if (dataRef.current.people.some((p) => p.id === member.id)) return
+    setData((d) => ({ ...d, people: [...d.people, { id: member.id, name: member.name }] }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberId_, syncStatus.phase])
 
   // the Dock icon shows how many open tasks are overdue
   const overdue = data.tasks.filter(
@@ -325,8 +336,8 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
   }, [ready, projectId, project])
   React.useEffect(() => bridge.setCurrentProject?.(project ? project.id : null), [project])
   React.useEffect(() => {
-    document.title = project ? project.name : "Triple Labs Board"
-  }, [project])
+    document.title = project ? project.name : cloud?.team?.name || "Triple Labs Board"
+  }, [project, cloud?.team?.name])
 
   // a selection that disappears (deleted, undone) clears itself
   React.useEffect(() => {
@@ -512,6 +523,39 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
     else if (chosen === "archive") archiveProject(p.id, !p.archived)
   }
 
+  /* ------------------------------------------------------------ people */
+
+  const savePerson = (person: Member) =>
+    change((d) => {
+      const known = d.people.some((p) => p.id === person.id)
+      const people = known ? d.people.map((p) => (p.id === person.id ? person : p)) : [...d.people, person]
+      return { ...d, people: [...people].sort((a, b) => a.name.localeCompare(b.name)) }
+    })
+
+  /** Their tasks become unassigned; notes keep their name in the past tense ("Someone"). */
+  const removePerson = (id: string) =>
+    change((d) => ({
+      ...d,
+      people: d.people.filter((p) => p.id !== id),
+      tasks: d.tasks.map((t) => {
+        if (t.assigneeId !== id) return t
+        const { assigneeId: _gone, ...rest } = t
+        return rest
+      }),
+    }))
+
+  /** The first launch: who you are, and whether to look around a sample board first. */
+  const welcome = (person: Member, samples: boolean) => {
+    // a board that already has work keeps it: only the person is added
+    if (!isEmptyBoard(dataRef.current)) setData((d) => ({ ...d, people: [...d.people, person] }))
+    else {
+      past.current = []
+      future.current = []
+      setData(samples ? sampleData(person) : emptyBoard([person]))
+    }
+    setMe(person.id)
+  }
+
   /* ------------------------------------------------------------ notes and credentials */
 
   const addNote = (pid: string, body: string, task?: Task) => {
@@ -651,7 +695,7 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
       case "reset":
         setSelectedId(null)
         draftId.current = null
-        change(() => sampleData())
+        change(() => sampleData(members.find((m) => m.id === me)))
         break
       case "view":
         setView(command.view)
@@ -867,7 +911,21 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
             </>
           ) : null}
 
-          <SidebarHeading>People</SidebarHeading>
+          <SidebarHeading
+            action={
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Add or invite people"
+                title="Add or invite people"
+                className="flex size-5 items-center justify-center rounded-md text-label-2 hover:bg-fill-2 hover:text-label"
+              >
+                <Glyph name="plus" className="size-3.5" />
+              </button>
+            }
+          >
+            People
+          </SidebarHeading>
           <ul className="flex flex-col gap-px">
             {members.map((m) => (
               <li key={m.id}>
@@ -876,7 +934,7 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
                   onClick={() => setMemberId(memberId === m.id ? "all" : m.id)}
                   icon={<Avatar member={m} size={20} />}
                   label={m.name}
-                  title={`${m.name}, ${m.role}. Click to show only ${m.name}'s tasks.`}
+                  title={`${m.name}${m.role ? `, ${m.role}` : ""}. Click to show only ${m.name}'s tasks.`}
                   count={openCount((t) => t.assigneeId === m.id)}
                 />
               </li>
@@ -1165,10 +1223,25 @@ export function StudioBoard({ members = team, initialTasks }: StudioBoardProps) 
       </div>
 
       {settingsOpen ? (
-        <SettingsSheet status={agentStatus} cloud={cloud} sync={syncStatus} members={members} onSyncNow={() => void syncRef.current?.syncNow()} onChanged={refreshAgent} onClose={() => {
+        <SettingsSheet
+          status={agentStatus}
+          cloud={cloud}
+          sync={syncStatus}
+          members={members}
+          me={me}
+          onMe={setMe}
+          onSavePerson={savePerson}
+          onRemovePerson={removePerson}
+          onSyncNow={() => void syncRef.current?.syncNow()}
+          onChanged={refreshAgent}
+          onClose={() => {
           setSettingsOpen(false)
           refreshAgent()
         }} />
+      ) : null}
+
+      {ready && !teamOn && data.people.length === 0 && !settingsOpen ? (
+        <Welcome onStart={welcome} onJoin={() => setSettingsOpen(true)} keepBoard={!isEmptyBoard(data)} />
       ) : null}
 
       {editingProject ? (

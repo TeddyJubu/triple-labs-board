@@ -11,6 +11,9 @@ const path = require("node:path")
 
 const PROTOCOL = "triplelabs-board"
 
+/** Where new teams are created. A team code carries its own server, so joining works with any. */
+const DEFAULT_SERVER = "https://sync.triplelabs.dev"
+
 function createCloud({ readJSON, writeJSON }) {
   const dataDir = () => app.getPath("userData")
   const configFile = () => path.join(dataDir(), "team.json")
@@ -21,7 +24,7 @@ function createCloud({ readJSON, writeJSON }) {
 
   /* ------------------------------------------------------------ who we are connected as */
 
-  let config = null // { server, token, member: {id, name, admin} }
+  let config = null // { server, token, member: {id, name, admin}, team: {id, name} }
   let info = { teamKey: false, teamKeyHint: "" } // from /api/me
   let problem = "" // e.g. "revoked"
   let timer = null
@@ -33,7 +36,7 @@ function createCloud({ readJSON, writeJSON }) {
     try {
       const raw = Buffer.from(saved.token, "base64")
       const token = saved.encrypted && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(raw) : raw.toString("utf8")
-      return { server: saved.server, token, member: saved.member }
+      return { server: saved.server, token, member: saved.member, team: saved.team ?? null }
     } catch {
       return null
     }
@@ -43,7 +46,7 @@ function createCloud({ readJSON, writeJSON }) {
     const encrypted = safeStorage.isEncryptionAvailable()
     const token = (encrypted ? safeStorage.encryptString(next.token) : Buffer.from(next.token, "utf8")).toString("base64")
     fs.mkdirSync(dataDir(), { recursive: true })
-    writeJSON(configFile(), { server: next.server, member: next.member, token, encrypted })
+    writeJSON(configFile(), { server: next.server, member: next.member, team: next.team ?? null, token, encrypted })
     fs.chmodSync(configFile(), 0o600)
   }
 
@@ -52,6 +55,7 @@ function createCloud({ readJSON, writeJSON }) {
     server: config?.server ?? "",
     host: config ? new URL(config.server).host : "",
     member: config?.member ?? null,
+    team: config?.team ?? null,
     teamKey: !!config && info.teamKey,
     teamKeyHint: info.teamKeyHint ?? "",
     problem,
@@ -126,15 +130,13 @@ function createCloud({ readJSON, writeJSON }) {
     if (reply.ok) {
       const next = { teamKey: !!reply.data.teamKey, teamKeyHint: reply.data.teamKeyHint ?? "" }
       const member = { id: reply.data.member.id, name: reply.data.member.name, admin: !!reply.data.member.admin }
-      const changed =
-        next.teamKey !== info.teamKey ||
-        next.teamKeyHint !== info.teamKeyHint ||
-        problem ||
-        JSON.stringify(member) !== JSON.stringify(config.member)
+      const team = reply.data.team ? { id: String(reply.data.team.id), name: String(reply.data.team.name ?? "") } : null
+      const known = JSON.stringify(member) === JSON.stringify(config.member) && JSON.stringify(team) === JSON.stringify(config.team ?? null)
+      const changed = next.teamKey !== info.teamKey || next.teamKeyHint !== info.teamKeyHint || problem || !known
       info = next
       problem = ""
-      if (JSON.stringify(member) !== JSON.stringify(config.member)) {
-        config = { ...config, member }
+      if (!known) {
+        config = { ...config, member, team }
         saveConfig(config)
       }
       if (changed) emit()
@@ -182,9 +184,9 @@ function createCloud({ readJSON, writeJSON }) {
     return { server: url.origin, token, id, name: typeof name === "string" ? name : id }
   }
 
-  async function join(code) {
+  /** Who a code is for and which team it opens, asked of its server before anything changes. */
+  async function peek(code) {
     const next = parseCode(code)
-    // check it works before anything changes
     let reply
     try {
       const response = await net.fetch(`${next.server}/api/me`, { headers: { authorization: `Bearer ${next.token}` } })
@@ -193,16 +195,45 @@ function createCloud({ readJSON, writeJSON }) {
       throw new Error(`Couldn't reach ${new URL(next.server).host} (${error.message}).`)
     }
     if (!reply.ok) throw new Error(reply.status === 401 ? "This code isn't valid any more. Ask for a new one." : `The team server answered ${reply.status}.`)
-    const member = { id: reply.data.member.id, name: reply.data.member.name, admin: !!reply.data.member.admin }
+    return { next, data: reply.data }
+  }
+
+  async function join(code) {
+    const { next, data } = await peek(code)
+    const member = { id: data.member.id, name: data.member.name, admin: !!data.member.admin }
+    const team = data.team ? { id: String(data.team.id), name: String(data.team.name ?? "") } : null
+    const reply = { data }
     // a new identity starts its sync from scratch
     for (const file of syncFiles()) fs.rmSync(file, { force: true })
-    config = { server: next.server, token: next.token, member }
+    config = { server: next.server, token: next.token, member, team }
     info = { teamKey: !!reply.data.teamKey, teamKeyHint: reply.data.teamKeyHint ?? "" }
     problem = ""
     saveConfig(config)
     startPolling()
     emit()
     return status()
+  }
+
+  /** Starts a new team on the default server, with this person as its admin, and joins it. */
+  async function create(request_) {
+    const team = typeof request_?.team === "string" ? request_.team.trim() : ""
+    const name = typeof request_?.name === "string" ? request_.name.trim() : ""
+    const id = typeof request_?.id === "string" ? request_.id.trim().toLowerCase() : ""
+    if (!team || !name || !id) throw new Error("Give the team a name.")
+    const server = !app.isPackaged && process.env.TLB_SERVER ? process.env.TLB_SERVER : DEFAULT_SERVER
+    let response
+    try {
+      response = await net.fetch(`${server}/api/teams`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ team, name, id }),
+      })
+    } catch (error) {
+      throw new Error(`Couldn't reach ${new URL(server).host} (${error.message}). Check the connection and try again.`)
+    }
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data?.code) throw new Error(data?.error ?? `The team server answered ${response.status}.`)
+    return join(data.code)
   }
 
   function leave() {
@@ -228,11 +259,12 @@ function createCloud({ readJSON, writeJSON }) {
     }
     const owner = BrowserWindow.getAllWindows()[0]
     try {
-      const next = parseCode(code)
+      const { next, data } = await peek(code)
       const host = new URL(next.server).host
+      const teamName = data?.team?.name ? `“${data.team.name}”` : "the team"
       const { response } = await dialog.showMessageBox(owner ?? undefined, {
         type: "question",
-        message: `Join the Triple Labs team as ${next.name}?`,
+        message: `Join ${teamName} as ${data?.member?.name ?? next.name}?`,
         detail: `This Mac will sync its board, notes and project agents with ${host}.${config ? " It replaces the team connection you have now." : ""} If the team already has a board, it replaces the one on this Mac (a backup is kept).`,
         buttons: ["Join", "Cancel"],
         defaultId: 0,
@@ -256,6 +288,41 @@ function createCloud({ readJSON, writeJSON }) {
     }
   })
   ipcMain.handle("cloud:leave", () => leave())
+  ipcMain.handle("cloud:create", async (_event, request_) => {
+    try {
+      return { ok: true, status: await create(request_) }
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+
+  // deleting your own account: the server forgets you (or the whole team, if you were the last one)
+  ipcMain.handle("cloud:delete-me", async () => {
+    const reply = await request("DELETE", "/api/me")
+    if (!reply.ok) return { ok: false, error: reply.data?.error ?? "Couldn't delete your account." }
+    leave()
+    return { ok: true, teamDeleted: reply.data?.team === "deleted" }
+  })
+
+  // an admin deletes the team and everything it stored
+  ipcMain.handle("cloud:delete-team", async () => {
+    const reply = await request("DELETE", "/api/admin/team")
+    if (!reply.ok) return { ok: false, error: reply.data?.error ?? "Couldn't delete the team." }
+    leave()
+    return { ok: true }
+  })
+
+  ipcMain.handle("cloud:rename-team", async (_event, name) => {
+    const reply = await request("PATCH", "/api/admin/team", { name: String(name ?? "") })
+    if (!reply.ok) return { ok: false, error: reply.data?.error ?? "Couldn't rename the team." }
+    await refresh()
+    return { ok: true }
+  })
+
+  ipcMain.handle("cloud:set-admin", async (_event, id, admin) => {
+    const reply = await request("PATCH", `/api/admin/members/${encodeURIComponent(String(id))}`, { admin: !!admin })
+    return reply.ok ? { ok: true } : { ok: false, error: reply.data?.error ?? "Couldn't change that." }
+  })
 
   const METHODS = new Set(["GET", "POST"])
   ipcMain.handle("cloud:request", (_event, method, urlPath, body) => {
@@ -352,4 +419,4 @@ function createCloud({ readJSON, writeJSON }) {
   }
 }
 
-module.exports = { createCloud, PROTOCOL }
+module.exports = { createCloud, PROTOCOL, DEFAULT_SERVER }

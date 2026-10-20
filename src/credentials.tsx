@@ -1,5 +1,6 @@
 import * as React from "react"
 
+import { bridge } from "./bridge"
 import type { CredentialsLink, Member, Project } from "./pm-data"
 import { Glyph, PushButton, textField } from "./ui"
 
@@ -22,6 +23,8 @@ interface CredentialsSheetProps {
 }
 
 const LINK = /^(https:\/\/www\.icloud\.com\/notes\/|applenotes:)/i
+// the App Store build opens notes by their share link (the sandbox can't look a note up by title)
+const LINK_REQUIRED = !!bridge.info?.mas
 
 export function CredentialsSheet({ project, members, credentials, onSave, onTest, onClose }: CredentialsSheetProps) {
   const [title, setTitle] = React.useState(credentials?.noteTitle ?? `${project.name} credentials`)
@@ -62,7 +65,7 @@ export function CredentialsSheet({ project, members, credentials, onSave, onTest
     }
   }, [])
 
-  const linkOk = link.trim() === "" || LINK.test(link.trim())
+  const linkOk = link.trim() === "" ? !LINK_REQUIRED : LINK.test(link.trim())
   const value: CredentialsLink = { noteTitle: title.trim(), ...(link.trim() ? { link: link.trim() } : {}) }
   const canSave = value.noteTitle.length > 0 && linkOk
   const names = members.map((m) => m.name)
@@ -103,7 +106,9 @@ export function CredentialsSheet({ project, members, credentials, onSave, onTest
           </label>
           <input id="cred-title" ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} className={textField} />
           <span />
-          <p className="-mt-1 text-[11px] text-label-2">Exactly as it appears in Notes. This is how the note is found.</p>
+          <p className="-mt-1 text-[11px] text-label-2">
+            {LINK_REQUIRED ? "So everyone knows which note it is." : "Exactly as it appears in Notes. This is how the note is found."}
+          </p>
 
           <label htmlFor="cred-link" className="text-right text-[13px]">
             Share link:
@@ -112,15 +117,19 @@ export function CredentialsSheet({ project, members, credentials, onSave, onTest
             id="cred-link"
             value={link}
             onChange={(e) => setLink(e.target.value)}
-            placeholder="Optional"
+            placeholder={LINK_REQUIRED ? "https://www.icloud.com/notes/…" : "Optional"}
             aria-invalid={!linkOk}
             className={`${textField} ${linkOk ? "" : "shadow-[0_0_0_1px_var(--danger)]"}`}
           />
           <span />
           <p className="-mt-1 text-[11px]" style={{ color: linkOk ? "var(--label-2)" : "var(--danger)" }}>
             {linkOk
-              ? "From Notes: Share › Copy Link. Used when the title isn't found on this Mac."
-              : "Paste a link copied from Apple Notes. It starts with https://www.icloud.com/notes/."}
+              ? LINK_REQUIRED
+                ? "From Notes: Share › Copy Link. This is how the note opens."
+                : "From Notes: Share › Copy Link. Used when the title isn't found on this Mac."
+              : link.trim() === ""
+                ? "In Notes, open the note and choose Share › Copy Link, then paste it here."
+                : "Paste a link copied from Apple Notes. It starts with https://www.icloud.com/notes/."}
           </p>
         </div>
 

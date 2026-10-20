@@ -28,4 +28,5 @@ await build({
 execFileSync("npx", ["@tailwindcss/cli", "-i", "src/styles.css", "-o", "dist/styles.css", "--minify"], { stdio: "inherit" })
 cpSync("src/index.html", "dist/index.html")
 cpSync("src/fonts", "dist/fonts", { recursive: true })
+cpSync("build/icon.png", "dist/icon.png")
 console.log("renderer built")

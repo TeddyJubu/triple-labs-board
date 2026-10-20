@@ -178,5 +178,61 @@ assert.equal((await call(H, "GET", "/api/me")).status, 401)
 assert.equal((await call(decode(again.data.code).t, "GET", "/api/me")).status, 200)
 ok("removing someone ends their access; a new code brings them back")
 
+// ---- many teams
+let made = await call(null, "POST", "/api/teams", { team: "Acme Studio", name: "Ana", id: "ana" })
+assert.equal(made.status, 200); assert.equal(made.data.member.admin, true)
+const A1 = decode(made.data.code).t
+assert.equal(decode(made.data.code).i, "ana")
+const meA = await call(A1, "GET", "/api/me")
+assert.equal(meA.data.team.name, "Acme Studio"); assert.notEqual(meA.data.team.id, "triplelabs")
+assert.equal((await call(null, "POST", "/api/teams", { team: "", name: "x", id: "x" })).status, 400)
+ok("anyone can start a team and is its admin")
+
+// a team sees only its own records, people, locks and files
+r = await call(A1, "POST", "/api/sync/push", { ops: [task("a", "SUP-1", { title: "acme's a" }), { kind: "person", id: "ana", op: "create", data: { name: "Ana" } }] })
+assert.equal(r.status, 200); assert.equal(r.data.records[0].data.key, "SUP-1")
+p = await call(A1, "GET", "/api/sync/pull?since=0&kinds=task,person")
+assert(p.data.records.every((x) => x.id === "a" ? x.data.title === "acme's a" : true))
+assert(!p.data.records.some((x) => x.data.title === "a" && x.kind === "task" && x.data.title !== "acme's a"))
+const tPull = await call(T, "GET", "/api/sync/pull?since=0&kinds=task")
+assert(!tPull.data.records.some((x) => x.data.title === "acme's a"))
+assert.deepEqual((await call(A1, "GET", "/api/team")).data.members.map((m) => m.id), ["ana"])
+assert.equal((await call(A1, "POST", "/api/agent/lock", { project: "sup" })).status, 200)
+assert.equal((await call(T, "POST", "/api/agent/lock", { project: "sup" })).status, 200)
+await call(A1, "POST", "/api/agent/unlock", { project: "sup" }); await call(T, "POST", "/api/agent/unlock", { project: "sup" })
+assert.equal((await call(A1, "PUT", "/api/files/sup/s9/x.bin", new Uint8Array([7, 7, 7]), { "content-type": "application/octet-stream" })).status, 200)
+assert.equal((await call(T, "GET", "/api/files/sup/s9/x.bin")).status, 404)
+assert.equal((await call(A1, "GET", "/api/files/sup/s9/x.bin")).status, 200)
+assert.equal((await call(A1, "POST", "/api/claude/messages", {})).status, 409)
+assert.equal((await call(A1, "POST", "/api/sync/push", { ops: [{ kind: "person", id: "Bad Id", op: "create", data: { name: "x" } }] })).status, 400)
+ok("teams are walled off from each other: records, people, locks, files, keys")
+
+// admins, account deletion, team deletion
+const bInv = await call(A1, "POST", "/api/admin/invites", { id: "ben", name: "Ben" })
+const B1 = decode(bInv.data.code).t
+assert.equal((await call(A1, "DELETE", "/api/me")).status, 409)
+assert.equal((await call(A1, "PATCH", "/api/admin/members/ana", { admin: false })).status, 409)
+assert.equal((await call(A1, "PATCH", "/api/admin/members/ben", { admin: true })).status, 200)
+assert.equal((await call(B1, "GET", "/api/me")).data.member.admin, true)
+assert.equal((await call(A1, "DELETE", "/api/me")).status, 200)
+assert.equal((await call(A1, "GET", "/api/me")).status, 401)
+assert.deepEqual((await call(B1, "GET", "/api/team")).data.members.map((m) => m.id), ["ben"])
+ok("people can delete their own account; the last admin hands over first")
+
+assert.equal((await call(B1, "PATCH", "/api/admin/team", { name: "Acme Two" })).status, 200)
+assert.equal((await call(B1, "GET", "/api/me")).data.team.name, "Acme Two")
+assert.equal((await call(B1, "DELETE", "/api/admin/team")).status, 200)
+assert.equal((await call(B1, "GET", "/api/me")).status, 401)
+made = await call(null, "POST", "/api/teams", { team: "Solo", name: "Sol", id: "sol" })
+const S1 = decode(made.data.code).t
+assert.equal((await call(S1, "DELETE", "/api/me")).status, 200)
+assert.equal((await call(S1, "GET", "/api/me")).status, 401)
+assert.equal((await call(T, "GET", "/api/me")).status, 200)
+ok("deleting a team removes it and everyone's access; other teams are untouched")
+
+res = await fetch(`${BASE}/privacy`); assert.equal(res.status, 200); assert.match(await res.text(), /Privacy Policy/)
+res = await fetch(`${BASE}/support`); assert.equal(res.status, 200)
+ok("the privacy policy and support pages are public")
+
 mock.close()
 console.log(`\n${passed} groups passed`)

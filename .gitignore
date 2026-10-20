@@ -7,3 +7,6 @@ build.log
 .DS_Store
 build/bin/
 electron/sync-core.gen.cjs
+build/entitlements.mas.plist
+build/*.provisionprofile
+backups/

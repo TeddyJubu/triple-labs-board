@@ -1,8 +1,8 @@
 {
   "name": "triple-labs-board",
   "productName": "Triple Labs Board",
-  "version": "1.6.0",
-  "description": "The Triple Labs studio board: client projects and dev tasks on paper tickets, synced for the whole team.",
+  "version": "2.0.0",
+  "description": "Projects and tasks on paper tickets, team sync, and an agent that keeps each project's brief.",
   "author": "Triple Labs <hello@triplelabs.dev>",
   "license": "UNLICENSED",
   "private": true,
@@ -15,7 +15,9 @@
     "dist:universal": "npm run build && npm run build:native && electron-builder --mac --universal",
     "package:arm64": "npm run build && node scripts/package-mac.cjs arm64",
     "build:native": "node scripts/build-native.mjs",
-    "cloud:deploy": "cd cloud && npm run deploy"
+    "cloud:deploy": "cd cloud && npm run deploy",
+    "dist:mas": "npm run build && npm run build:native && node scripts/build-mas.mjs",
+    "dist:mas-dev": "npm run build && npm run build:native && node scripts/build-mas.mjs --dev"
   },
   "dependencies": {},
   "devDependencies": {
@@ -58,12 +60,17 @@
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSAppleEventsUsageDescription": "Triple Labs Board opens each project's credentials note in Apple Notes.",
-        "NSSpeechRecognitionUsageDescription": "Triple Labs Board transcribes the videos and recordings you give a project's agent, on this Mac."
+        "NSSpeechRecognitionUsageDescription": "Triple Labs Board transcribes the videos and recordings you give a project's agent, on this Mac.",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "extraResources": [
         {
           "from": "build/bin/transcribe",
           "to": "bin/transcribe"
+        },
+        {
+          "from": "build/PrivacyInfo.xcprivacy",
+          "to": "PrivacyInfo.xcprivacy"
         }
       ]
     },
@@ -77,6 +84,29 @@
           "triplelabs-board"
         ]
       }
-    ]
+    ],
+    "buildVersion": "1",
+    "mas": {
+      "entitlements": "build/entitlements.mas.plist",
+      "entitlementsInherit": "build/entitlements.mas.inherit.plist",
+      "hardenedRuntime": false,
+      "type": "distribution",
+      "category": "public.app-category.productivity",
+      "minimumSystemVersion": "12.0",
+      "extendInfo": {
+        "NSSpeechRecognitionUsageDescription": "Triple Labs Board transcribes the videos and recordings you give a project's agent, on this Mac.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "masDev": {
+      "entitlements": "build/entitlements.mas.plist",
+      "entitlementsInherit": "build/entitlements.mas.inherit.plist",
+      "hardenedRuntime": false,
+      "type": "development",
+      "extendInfo": {
+        "NSSpeechRecognitionUsageDescription": "Triple Labs Board transcribes the videos and recordings you give a project's agent, on this Mac.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    }
   }
 }

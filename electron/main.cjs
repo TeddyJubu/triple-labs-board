@@ -7,11 +7,13 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, shell } = require("electron")
 const { execFile } = require("node:child_process")
 const { setupAgent } = require("./agent.cjs")
-const { createCloud } = require("./cloud.cjs")
+const { createCloud, DEFAULT_SERVER } = require("./cloud.cjs")
 const fs = require("node:fs")
 const path = require("node:path")
 
 const APP_NAME = "Triple Labs Board"
+// The Mac App Store build runs in the App Sandbox: it can't script other apps or run tools from Homebrew
+const MAS = process.mas === true
 const SITE = "https://www.triplelabs.dev/"
 
 app.setName(APP_NAME)
@@ -233,7 +235,12 @@ function buildMenu() {
     { role: "windowMenu" },
     {
       role: "help",
-      submenu: [{ label: "Triple Labs Website", click: () => shell.openExternal(SITE) }],
+      submenu: [
+        { label: "Triple Labs Board Support", click: () => shell.openExternal(`${DEFAULT_SERVER}/support`) },
+        { label: "Privacy Policy", click: () => shell.openExternal(`${DEFAULT_SERVER}/privacy`) },
+        { type: "separator" },
+        { label: "Triple Labs Website", click: () => shell.openExternal(SITE) },
+      ],
     },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
@@ -291,12 +298,16 @@ function showNoteByTitle(title) {
   })
 }
 
-// find the note by its title; if that fails and there is a share link, open the link instead
+// find the note by its title; if that fails and there is a share link, open the link instead.
+// The App Store build opens the share link only: the sandbox doesn't let it ask Notes for a note by title.
 ipcMain.handle("credentials:open", async (_event, credentials) => {
   const title = typeof credentials?.noteTitle === "string" ? credentials.noteTitle.trim() : ""
   const link = typeof credentials?.link === "string" ? credentials.link.trim() : ""
   let result = { ok: false, error: "This project has no credentials note linked." }
-  if (title) result = await showNoteByTitle(title)
+  if (MAS && !(link && NOTE_LINK.test(link))) {
+    return { ok: false, error: "Add the note's share link: in Notes, open the note and choose Share › Copy Link." }
+  }
+  if (title && !MAS) result = await showNoteByTitle(title)
   if (!result.ok && link && NOTE_LINK.test(link)) {
     await shell.openExternal(link)
     result = { ok: true }
@@ -353,9 +364,19 @@ ipcMain.handle("alert", async (event, alert) => {
   })
 })
 
+// what the page needs to know about this build, once, as it loads
+ipcMain.on("app:info", (event) => {
+  event.returnValue = { mas: MAS, version: app.getVersion() }
+})
+
 ipcMain.handle("confirm", async (event, confirm) => {
-  // tests can't press buttons in a native alert; a development build can be told the answer
-  if (!app.isPackaged && process.env.TLB_CONFIRM_ANSWER) return Number(process.env.TLB_CONFIRM_ANSWER)
+  // tests can't press buttons in a native alert; a development build can be told the answers, in order
+  if (!app.isPackaged && process.env.TLB_CONFIRM_ANSWER) {
+    const answers = process.env.TLB_CONFIRM_ANSWER.split(",")
+    const answer = answers.length > 1 ? answers.shift() : answers[0]
+    process.env.TLB_CONFIRM_ANSWER = answers.join(",")
+    return Number(answer)
+  }
   const owner = BrowserWindow.fromWebContents(event.sender)
   const buttons = Array.isArray(confirm?.buttons) ? confirm.buttons.slice(0, 4).map((b) => String(b)) : ["OK"]
   const { response } = await dialog.showMessageBox(owner, {

@@ -4,6 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
+  // the address the app creates new teams on (electron/cloud.cjs DEFAULT_SERVER)
+  "routes": [{ "pattern": "sync.triplelabs.dev", "custom_domain": true }],
   "observability": { "enabled": true },
   "d1_databases": [
     {

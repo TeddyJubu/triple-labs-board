@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron")
 
 contextBridge.exposeInMainWorld("studio", {
   platform: process.platform,
+  // { mas, version }: asked once, as the page loads
+  info: ipcRenderer.sendSync("app:info"),
   load: () => ipcRenderer.invoke("board:load"),
   save: (tasks) => ipcRenderer.invoke("board:save", tasks),
   setProjects: (projects) => ipcRenderer.send("board:projects", projects),
@@ -42,6 +44,11 @@ contextBridge.exposeInMainWorld("studio", {
     status: () => ipcRenderer.invoke("cloud:status"),
     join: (code) => ipcRenderer.invoke("cloud:join", code),
     leave: () => ipcRenderer.invoke("cloud:leave"),
+    create: (request) => ipcRenderer.invoke("cloud:create", request),
+    deleteMe: () => ipcRenderer.invoke("cloud:delete-me"),
+    deleteTeam: () => ipcRenderer.invoke("cloud:delete-team"),
+    renameTeam: (name) => ipcRenderer.invoke("cloud:rename-team", name),
+    setAdmin: (id, admin) => ipcRenderer.invoke("cloud:set-admin", id, admin),
     request: (method, path, body) => ipcRenderer.invoke("cloud:request", method, path, body),
     loadState: () => ipcRenderer.invoke("cloud:state-load"),
     saveState: (state) => ipcRenderer.invoke("cloud:state-save", state),

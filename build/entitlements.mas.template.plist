@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The Mac App Store build runs in the App Sandbox. scripts/build-mas.mjs fills in TEAM_ID. -->
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <!-- Electron's processes find each other through this group -->
+  <key>com.apple.security.application-groups</key>
+  <array>
+    <string>TEAM_ID.dev.triplelabs.board</string>
+  </array>
+  <!-- team sync, web pages given to the agent, and Claude -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <!-- files chosen with the agent's paperclip (dropped files are allowed on their own) -->
+  <key>com.apple.security.files.user-selected.read-only</key>
+  <true/>
+  <!-- V8's JIT -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+</dict>
+</plist>

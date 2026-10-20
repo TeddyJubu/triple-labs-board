@@ -2,7 +2,7 @@ import * as React from "react"
 
 import { bridge, type AgentStatus, type CloudStatus, type TeamRow } from "./bridge"
 import type { SyncStatus } from "./cloud-sync"
-import { timeAgo, type Member } from "./pm-data"
+import { personId, timeAgo, type Member } from "./pm-data"
 import { Avatar, Glyph, PopUp, PushButton, textField } from "./ui"
 
 interface SettingsProps {
@@ -10,6 +10,10 @@ interface SettingsProps {
   cloud: CloudStatus | null
   sync: SyncStatus
   members: Member[]
+  me: string
+  onMe: (id: string) => void
+  onSavePerson: (person: Member) => void
+  onRemovePerson: (id: string) => void
   onSyncNow: () => void
   onChanged: () => void
   onClose: () => void
@@ -19,7 +23,7 @@ interface SettingsProps {
  * Settings (⌘,): joining the team, and the project agent's Claude connection. A key is checked
  * with Anthropic, then stored encrypted by the Mac's Keychain; this page never sees it again.
  */
-export function SettingsSheet({ status, cloud, sync, members, onSyncNow, onChanged, onClose }: SettingsProps) {
+export function SettingsSheet({ status, cloud, sync, members, me, onMe, onSavePerson, onRemovePerson, onSyncNow, onChanged, onClose }: SettingsProps) {
   const [key, setKey] = React.useState("")
   const [error, setError] = React.useState("")
   const [saving, setSaving] = React.useState(false)
@@ -31,7 +35,6 @@ export function SettingsSheet({ status, cloud, sync, members, onSyncNow, onChang
 
   React.useEffect(() => {
     const returnTo = document.activeElement as HTMLElement | null
-    keyRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault()
@@ -84,7 +87,9 @@ export function SettingsSheet({ status, cloud, sync, members, onSyncNow, onChang
           Settings
         </h2>
 
-        {bridge.cloud ? <TeamSection cloud={cloud} sync={sync} members={members} onSyncNow={onSyncNow} onChanged={onChanged} /> : null}
+        {bridge.cloud ? <TeamSection cloud={cloud} sync={sync} members={members} me={me} onMe={onMe} onSyncNow={onSyncNow} onChanged={onChanged} /> : null}
+
+        <PeopleSection cloud={cloud} members={members} me={me} onSave={onSavePerson} onRemove={onRemovePerson} />
 
         <div className="flex items-center gap-3">
           <span className="flex size-11 items-center justify-center rounded-[13px] bg-gradient-to-b from-[#f6ac6c] to-[#e57d34] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_4px_12px_rgba(200,100,30,0.3)]">
@@ -174,8 +179,12 @@ export function SettingsSheet({ status, cloud, sync, members, onSyncNow, onChang
         </div>
 
         <ul className="flex flex-col gap-1.5 rounded-[14px] bg-glass-inset p-3 text-xs shadow-control">
-          <Capability on={!!status?.transcription} label="Videos and recordings are transcribed on this Mac" off="On-device transcription isn't in this build" />
-          <Capability on={!!status?.youtube} label="YouTube links are transcribed (yt-dlp found)" off="YouTube links are filed without transcripts. Install yt-dlp to transcribe them." />
+          <Capability on={!!status?.transcription} label="Videos and recordings are transcribed on this Mac" off="Transcribing videos and recordings needs macOS 26 or later" />
+          <Capability
+            on={!!status?.youtube}
+            label="YouTube links are transcribed (yt-dlp found)"
+            off={status?.mas ? "YouTube links are filed from their page, without a transcript" : "YouTube links are filed without transcripts. Install yt-dlp to transcribe them."}
+          />
           <Capability on label="PDFs, images, Word, text and web pages are read" />
         </ul>
 
@@ -209,32 +218,29 @@ function TeamSection({
   cloud,
   sync,
   members,
+  me,
+  onMe,
   onSyncNow,
   onChanged,
 }: {
   cloud: CloudStatus | null
   sync: SyncStatus
   members: Member[]
+  me: string
+  onMe: (id: string) => void
   onSyncNow: () => void
   onChanged: () => void
 }) {
   const connected = !!cloud?.connected
   const admin = !!cloud?.member?.admin
   const [code, setCode] = React.useState("")
-  const [busy, setBusy] = React.useState(false)
+  const [teamName, setTeamName] = React.useState("")
+  const [busy, setBusy] = React.useState("")
   const [problem, setProblem] = React.useState("")
-  const [note, setNote] = React.useState("")
-  const [rows, setRows] = React.useState<TeamRow[] | null>(null)
-  const [confirm, setConfirm] = React.useState("") // "leave" or a member id, until clicked twice
+  const [confirm, setConfirm] = React.useState("") // "leave", until clicked twice
+  const [renaming, setRenaming] = React.useState<string | null>(null)
+  const person = members.find((m) => m.id === me)
 
-  const loadRows = React.useCallback(async () => {
-    if (!bridge.cloud || !connected || !admin) return setRows(null)
-    const reply = await bridge.cloud.members()
-    if (reply.ok) setRows(reply.members ?? [])
-  }, [connected, admin])
-  React.useEffect(() => {
-    void loadRows()
-  }, [loadRows])
   React.useEffect(() => {
     if (!confirm) return
     const timer = setTimeout(() => setConfirm(""), 4000)
@@ -243,33 +249,25 @@ function TeamSection({
 
   const join = async () => {
     if (!bridge.cloud || !code.trim()) return
-    setBusy(true)
+    setBusy("join")
     setProblem("")
     const reply = await bridge.cloud.join(code)
-    setBusy(false)
+    setBusy("")
     if (!reply.ok) return setProblem(reply.error ?? "That code didn't work.")
     setCode("")
     onChanged()
   }
 
-  const invite = async (person: Member) => {
-    if (!bridge.cloud) return
+  const create = async () => {
+    if (!bridge.cloud || !teamName.trim()) return
+    if (!person) return setProblem("Choose who you are first, so the team knows your name.")
+    setBusy("create")
     setProblem("")
-    setNote("")
-    const reply = await bridge.cloud.invite({ id: person.id, name: person.name })
-    if (!reply.ok) return setProblem(reply.error ?? "Couldn't make a code.")
-    setNote(`${person.name}'s code is on your clipboard. Send it to them privately: anyone who has it can read and change the team's board.`)
-    void loadRows()
-  }
-
-  const remove = async (person: Member) => {
-    if (!bridge.cloud) return
-    if (confirm !== person.id) return setConfirm(person.id)
-    setConfirm("")
-    const reply = await bridge.cloud.removeMember(person.id)
-    if (!reply.ok) return setProblem(reply.error ?? "Couldn't remove them.")
-    setNote(`${person.name} can't sync any more.`)
-    void loadRows()
+    const reply = await bridge.cloud.create({ team: teamName.trim(), name: person.name, id: person.id })
+    setBusy("")
+    if (!reply.ok) return setProblem(reply.error ?? "The team wasn't created.")
+    setTeamName("")
+    onChanged()
   }
 
   const leave = async () => {
@@ -280,7 +278,46 @@ function TeamSection({
     onChanged()
   }
 
-  const me = members.find((m) => m.id === cloud?.member?.id)
+  const ask = (message: string, detail: string, yes: string) =>
+    bridge.confirm ? bridge.confirm({ message, detail, buttons: ["Cancel", yes], cancel: 0 }).then((n) => n === 1) : Promise.resolve(window.confirm(`${message}\n\n${detail}`))
+
+  const deleteMe = async () => {
+    if (!bridge.cloud) return
+    const sure = await ask(
+      "Delete your account?",
+      "Your access to the team ends on every Mac, and the team's server forgets you. What you added stays with the team. If you're the only person on the team, the team is deleted too. This can't be undone.",
+      "Delete My Account"
+    )
+    if (!sure) return
+    setProblem("")
+    const reply = await bridge.cloud.deleteMe()
+    if (!reply.ok) return setProblem(reply.error ?? "Your account wasn't deleted.")
+    onChanged()
+  }
+
+  const deleteTeam = async () => {
+    if (!bridge.cloud) return
+    const name = cloud?.team?.name || "the team"
+    const sure = await ask(
+      `Delete ${name}?`,
+      "Everything the team stored on the server (projects, tasks, notes, agent sources and files) is deleted for everyone, and every invite stops working. Each Mac keeps its own copy of the board until someone removes it. This can't be undone.",
+      "Delete Team"
+    )
+    if (!sure) return
+    setProblem("")
+    const reply = await bridge.cloud.deleteTeam()
+    if (!reply.ok) return setProblem(reply.error ?? "The team wasn't deleted.")
+    onChanged()
+  }
+
+  const rename = async () => {
+    if (!bridge.cloud || renaming === null) return
+    const name = renaming.trim()
+    setRenaming(null)
+    if (!name || name === cloud?.team?.name) return
+    const reply = await bridge.cloud.renameTeam(name)
+    if (!reply.ok) setProblem(reply.error ?? "The team wasn't renamed.")
+  }
 
   return (
     <section aria-labelledby="team-title" className="flex flex-col gap-3">
@@ -288,12 +325,41 @@ function TeamSection({
         <span className="flex size-11 items-center justify-center rounded-[13px] bg-gradient-to-b from-[#7fb8e8] to-[#3f86cf] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_4px_12px_rgba(40,110,190,0.3)]">
           <Glyph name="cloud" className="size-6" />
         </span>
-        <div className="min-w-0">
-          <h3 id="team-title" className="text-[15px] font-bold">
-            Team sync
-          </h3>
+        <div className="min-w-0 flex-1">
+          {connected && renaming !== null ? (
+            <input
+              autoFocus
+              aria-label="Team name"
+              value={renaming}
+              maxLength={80}
+              onChange={(e) => setRenaming(e.target.value)}
+              onBlur={() => void rename()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault()
+                  void rename()
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation()
+                  setRenaming(null)
+                }
+              }}
+              className={`${textField} h-7 text-[15px] font-bold`}
+            />
+          ) : (
+            <h3 id="team-title" className="flex items-center gap-1.5 text-[15px] font-bold">
+              <span className="truncate">{connected ? cloud?.team?.name || "Your team" : "Team"}</span>
+              {connected && admin ? (
+                <button type="button" onClick={() => setRenaming(cloud?.team?.name ?? "")} className="text-[11px] font-normal text-accent-ink hover:underline">
+                  Rename
+                </button>
+              ) : null}
+            </h3>
+          )}
           <p className="text-xs text-label-2">
-            {connected ? "The board, notes and project agents are shared by everyone on the team." : "Share the board, notes and project agents with Juthi, Teddy and Hossain."}
+            {connected
+              ? "The board, notes and project agents are shared by everyone on the team."
+              : "Work on your own, or share this board, its notes and project agents with your team."}
           </p>
         </div>
       </div>
@@ -301,7 +367,7 @@ function TeamSection({
       {connected ? (
         <>
           <div className="flex items-center gap-2.5 rounded-[12px] bg-glass-inset px-3 py-2 text-[13px] shadow-control">
-            <Avatar member={me} size={24} />
+            <Avatar member={members.find((m) => m.id === cloud?.member?.id)} size={24} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">
                 {cloud?.member?.name}
@@ -314,87 +380,339 @@ function TeamSection({
             <PushButton size="small" type="button" onClick={onSyncNow} disabled={sync.phase === "syncing" || !!cloud?.problem}>
               Sync Now
             </PushButton>
-            <PushButton size="small" variant="destructive" type="button" onClick={() => void leave()}>
-              {confirm === "leave" ? "Leave?" : "Leave"}
+            <PushButton size="small" type="button" onClick={() => void leave()} title="Stop syncing on this Mac. Your account and the team stay as they are.">
+              {confirm === "leave" ? "Disconnect?" : "Disconnect"}
             </PushButton>
           </div>
           {sync.phase === "problem" || sync.phase === "offline" ? <p className="text-xs text-label-2">{sync.message}</p> : null}
-
-          {admin ? (
-            <div className="flex flex-col gap-1">
-              <h4 className="px-1 text-[13px] font-medium">People</h4>
-              <ul className="flex flex-col divide-y divide-sep rounded-[12px] bg-glass-inset shadow-control">
-                {members.map((person) => {
-                  const row = rows?.find((r) => r.id === person.id)
-                  const yourself = person.id === cloud?.member?.id
-                  const state = yourself
-                    ? "You"
-                    : !row
-                      ? "Not invited"
-                      : row.revoked
-                        ? "Removed"
-                        : row.lastSeen
-                          ? `Active ${timeAgo(row.lastSeen)}`
-                          : "Invited, hasn't joined yet"
-                  return (
-                    <li key={person.id} className="flex items-center gap-2.5 px-3 py-2 text-[13px]">
-                      <Avatar member={person} size={22} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{person.name}</span>
-                        <span className="block truncate text-[11px] text-label-2">{state}</span>
-                      </span>
-                      {!yourself ? (
-                        <>
-                          <PushButton size="small" type="button" onClick={() => void invite(person)}>
-                            {row && !row.revoked ? "New Code" : "Copy Invite"}
-                          </PushButton>
-                          {row && !row.revoked ? (
-                            <PushButton size="small" variant="destructive" type="button" onClick={() => void remove(person)}>
-                              {confirm === person.id ? "Remove?" : "Remove"}
-                            </PushButton>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          ) : null}
-          {note ? <p role="status" className="text-xs leading-relaxed text-label-2">{note}</p> : null}
+          <div className="flex flex-wrap gap-2">
+            <PushButton size="small" variant="destructive" type="button" onClick={() => void deleteMe()}>
+              Delete My Account…
+            </PushButton>
+            {admin ? (
+              <PushButton size="small" variant="destructive" type="button" onClick={() => void deleteTeam()}>
+                Delete Team…
+              </PushButton>
+            ) : null}
+          </div>
         </>
       ) : (
-        <div className="flex flex-col gap-2">
-          <label htmlFor="team-code" className="text-[13px] font-medium">
-            Team code
-          </label>
-          <div className="flex gap-2">
+        <div className="flex flex-col gap-3">
+          {cloud?.problem ? <p role="alert" className="text-xs text-danger">This Mac's team access was removed. Paste a new code to join again.</p> : null}
+          {!person ? (
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="team-me" className="text-[13px] font-medium">
+                You are
+              </label>
+              <PopUp id="team-me" value={me} onChange={(e) => onMe(e.target.value)} className="w-56">
+                <option value="" disabled>
+                  Choose…
+                </option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </PopUp>
+            </div>
+          ) : null}
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="team-name" className="text-[13px] font-medium">
+              Start a team
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="team-name"
+                value={teamName}
+                maxLength={80}
+                onChange={(e) => setTeamName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    void create()
+                  }
+                }}
+                placeholder="Your studio's name"
+                className={`${textField} flex-1`}
+              />
+              <PushButton type="button" variant="primary" onClick={() => void create()} disabled={!!busy || !teamName.trim()}>
+                {busy === "create" ? "Creating…" : "Create Team"}
+              </PushButton>
+            </div>
+            <p className="text-xs leading-relaxed text-label-2">
+              You'll be its admin. Then add your teammates under People and send each one their invite.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="team-code" className="text-[13px] font-medium">
+              Join a team
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="team-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    void join()
+                  }
+                }}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Paste your invite code (tlb1_…)"
+                className={`${textField} flex-1 font-mono`}
+              />
+              <PushButton type="button" onClick={() => void join()} disabled={!!busy || !code.trim()}>
+                {busy === "join" ? "Joining…" : "Join"}
+              </PushButton>
+            </div>
+            <p className="text-xs leading-relaxed text-label-2">
+              If the team already has a board, it replaces the one on this Mac (a backup is kept). Passwords never sync: credentials stay in your shared Apple Note.
+            </p>
+          </div>
+        </div>
+      )}
+      {problem ? <p role="alert" className="text-xs text-danger">{problem}</p> : null}
+    </section>
+  )
+}
+
+/* ---------------------------------------------------------------- people */
+
+function PeopleSection({
+  cloud,
+  members,
+  me,
+  onSave,
+  onRemove,
+}: {
+  cloud: CloudStatus | null
+  members: Member[]
+  me: string
+  onSave: (person: Member) => void
+  onRemove: (id: string) => void
+}) {
+  const connected = !!cloud?.connected && !cloud.problem
+  const admin = connected && !!cloud?.member?.admin
+  const [rows, setRows] = React.useState<TeamRow[] | null>(null)
+  const [adding, setAdding] = React.useState<{ name: string; role: string } | null>(null)
+  const [editing, setEditing] = React.useState<Member | null>(null)
+  const [problem, setProblem] = React.useState("")
+  const [note, setNote] = React.useState("")
+  const [confirm, setConfirm] = React.useState("")
+  const meId = connected ? cloud?.member?.id : me
+
+  const loadRows = React.useCallback(async () => {
+    if (!bridge.cloud || !admin) return setRows(null)
+    const reply = await bridge.cloud.members()
+    if (reply.ok) setRows(reply.members ?? [])
+  }, [admin])
+  React.useEffect(() => {
+    void loadRows()
+  }, [loadRows])
+  React.useEffect(() => {
+    if (!confirm) return
+    const timer = setTimeout(() => setConfirm(""), 4000)
+    return () => clearTimeout(timer)
+  }, [confirm])
+
+  const add = () => {
+    const name = adding?.name.replace(/\s+/g, " ").trim()
+    if (!name) return
+    onSave({ id: personId(name), name, ...(adding?.role.trim() ? { role: adding.role.trim() } : {}) })
+    setAdding(null)
+  }
+
+  const saveEdit = () => {
+    if (!editing) return
+    const name = editing.name.replace(/\s+/g, " ").trim()
+    if (name) onSave({ ...editing, name, role: editing.role?.trim() || undefined })
+    setEditing(null)
+  }
+
+  const invite = async (person: Member) => {
+    if (!bridge.cloud) return
+    setProblem("")
+    setNote("")
+    const reply = await bridge.cloud.invite({ id: person.id, name: person.name })
+    if (!reply.ok) return setProblem(reply.error ?? "Couldn't make a code.")
+    setNote(`${person.name}'s invite is on your clipboard. Send it to them privately: anyone who has it can read and change the team's board.`)
+    void loadRows()
+  }
+
+  const revoke = async (person: Member) => {
+    if (!bridge.cloud) return
+    const reply = await bridge.cloud.removeMember(person.id)
+    if (!reply.ok) return setProblem(reply.error ?? "Couldn't remove their access.")
+    setNote(`${person.name} can't sync any more.`)
+    void loadRows()
+  }
+
+  const remove = async (person: Member) => {
+    if (confirm !== person.id) return setConfirm(person.id)
+    setConfirm("")
+    const row = rows?.find((r) => r.id === person.id)
+    if (admin && row && !row.revoked) await revoke(person)
+    onRemove(person.id)
+  }
+
+  const toggleAdmin = async (person: Member, on: boolean) => {
+    if (!bridge.cloud) return
+    const reply = await bridge.cloud.setAdmin(person.id, on)
+    if (!reply.ok) return setProblem(reply.error ?? "That didn't change.")
+    void loadRows()
+  }
+
+  return (
+    <section aria-labelledby="people-title" className="flex flex-col gap-2">
+      <div className="flex items-center gap-3">
+        <span className="flex size-11 items-center justify-center rounded-[13px] bg-gradient-to-b from-[#9ccf9c] to-[#4f9a5e] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_4px_12px_rgba(60,140,80,0.3)]">
+          <Glyph name="people" className="size-6" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 id="people-title" className="text-[15px] font-bold">
+            People
+          </h3>
+          <p className="text-xs text-label-2">
+            {admin ? "Who tasks can be assigned to. Send each person their invite so they can sync." : "Who tasks can be assigned to."}
+          </p>
+        </div>
+        <PushButton size="small" type="button" onClick={() => setAdding({ name: "", role: "" })} disabled={!!adding}>
+          Add Person
+        </PushButton>
+      </div>
+
+      <ul className="flex flex-col divide-y divide-sep rounded-[12px] bg-glass-inset shadow-control">
+        {adding ? (
+          <li className="flex items-center gap-2 px-3 py-2">
             <input
-              id="team-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
+              autoFocus
+              aria-label="Name"
+              placeholder="Name"
+              value={adding.name}
+              maxLength={60}
+              onChange={(e) => setAdding({ ...adding, name: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault()
-                  void join()
+                  add()
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation()
+                  setAdding(null)
                 }
               }}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="tlb1_…"
-              className={`${textField} flex-1 font-mono`}
+              className={`${textField} h-7 flex-1`}
             />
-            <PushButton type="button" variant="primary" onClick={() => void join()} disabled={busy || !code.trim()}>
-              {busy ? "Joining…" : "Join Team"}
+            <input
+              aria-label="Role"
+              placeholder="Role (optional)"
+              value={adding.role}
+              maxLength={80}
+              onChange={(e) => setAdding({ ...adding, role: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault()
+                  add()
+                }
+              }}
+              className={`${textField} h-7 flex-1`}
+            />
+            <PushButton size="small" type="button" variant="primary" onClick={add} disabled={!adding.name.trim()}>
+              Add
             </PushButton>
-          </div>
-          {cloud?.problem ? <p role="alert" className="text-xs text-danger">This Mac's team access was removed. Paste a new code to join again.</p> : null}
-          <p className="text-xs leading-relaxed text-label-2">
-            Ask an admin for your code. If your team already has a board, it replaces the one on this Mac (a backup is kept next to it). Passwords never sync: credentials stay in your shared Apple Note.
-          </p>
-        </div>
-      )}
+          </li>
+        ) : null}
+        {members.map((person) => {
+          const row = rows?.find((r) => r.id === person.id)
+          const yourself = person.id === meId
+          const state = yourself
+            ? connected && cloud?.member?.admin
+              ? "You · Admin"
+              : "You"
+            : !admin
+              ? person.role || ""
+              : !row
+                ? "Not invited yet"
+                : row.revoked
+                  ? "Access removed"
+                  : `${row.admin ? "Admin · " : ""}${row.lastSeen ? `Active ${timeAgo(row.lastSeen)}` : "Invited, hasn't joined yet"}`
+          if (editing?.id === person.id) {
+            return (
+              <li key={person.id} className="flex items-center gap-2 px-3 py-2">
+                <input
+                  autoFocus
+                  aria-label="Name"
+                  value={editing.name}
+                  maxLength={60}
+                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      saveEdit()
+                    }
+                    if (e.key === "Escape") {
+                      e.stopPropagation()
+                      setEditing(null)
+                    }
+                  }}
+                  className={`${textField} h-7 flex-1`}
+                />
+                <input
+                  aria-label="Role"
+                  placeholder="Role (optional)"
+                  value={editing.role ?? ""}
+                  maxLength={80}
+                  onChange={(e) => setEditing({ ...editing, role: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      saveEdit()
+                    }
+                  }}
+                  className={`${textField} h-7 flex-1`}
+                />
+                <PushButton size="small" type="button" variant="primary" onClick={saveEdit}>
+                  Save
+                </PushButton>
+              </li>
+            )
+          }
+          return (
+            <li key={person.id} className="group/person flex items-center gap-2.5 px-3 py-2 text-[13px]">
+              <Avatar member={person} size={22} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{person.name}</span>
+                {state ? <span className="block truncate text-[11px] text-label-2">{state}</span> : null}
+              </span>
+              <button type="button" onClick={() => setEditing({ ...person })} className="text-[12px] text-accent-ink opacity-0 group-hover/person:opacity-100 focus-visible:opacity-100 hover:underline">
+                Edit
+              </button>
+              {admin && !yourself ? (
+                <>
+                  {row && !row.revoked ? (
+                    <PushButton size="small" type="button" onClick={() => void toggleAdmin(person, !row.admin)} title={row.admin ? "Make them a regular member" : "Let them invite people and manage the team"}>
+                      {row.admin ? "Remove Admin" : "Make Admin"}
+                    </PushButton>
+                  ) : null}
+                  <PushButton size="small" type="button" onClick={() => void invite(person)}>
+                    {row && !row.revoked ? "New Code" : "Copy Invite"}
+                  </PushButton>
+                </>
+              ) : null}
+              {!yourself ? (
+                <PushButton size="small" variant="destructive" type="button" onClick={() => void remove(person)} title="Remove from the team's people; their tasks become unassigned">
+                  {confirm === person.id ? "Remove?" : "Remove"}
+                </PushButton>
+              ) : null}
+            </li>
+          )
+        })}
+        {!members.length && !adding ? <li className="px-3 py-3 text-[13px] text-label-2">No one yet.</li> : null}
+      </ul>
+      {note ? <p role="status" className="text-xs leading-relaxed text-label-2">{note}</p> : null}
       {problem ? <p role="alert" className="text-xs text-danger">{problem}</p> : null}
     </section>
   )
